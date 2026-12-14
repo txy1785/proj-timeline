@@ -152,29 +152,35 @@ async function saved(node?:NodeItem,options?:{continue?:boolean}) {
     <header class="schedule-title">
       <h1>项目进度</h1>
       <div class="schedule-actions">
-        <button class="goals" :disabled="planning" :aria-expanded="targetsOpen" @click="toggleGoals">{{targetsOpen ? '收起阶段目标' : '阶段目标'}}</button>
-        <el-button v-if="canCreateWorkItem" :disabled="planning" type="primary" @click="workDialog=true">新建任务</el-button>
+        <button class="goals" :disabled="planning" :aria-expanded="targetsOpen" @click="toggleGoals">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4c5-4 9 4 15 0v10c-6 4-10-4-15 0"/></svg>
+          {{targetsOpen ? '收起阶段目标' : '阶段目标'}}
+        </button>
+        <el-button v-if="canCreateWorkItem" :disabled="planning" type="primary" @click="workDialog=true">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
+          新建任务
+        </el-button>
       </div>
     </header>
-    <section v-if="progress.total" class="surface overview" aria-label="项目进度">
+    <section v-if="progress.total" class="overview" aria-label="项目进度">
       <div class="completion">
+        <span class="total">已交付 {{progress.done}} / {{progress.total}} 项</span>
+        <div class="track" role="progressbar" aria-label="已交付比例" :aria-valuenow="progress.donePercent">
+          <span :style="{width:progress.donePercent+'%'}"/>
+        </div>
         <strong>{{progress.donePercent}}%</strong>
-        <div class="breakdown">
-          <div class="track" role="progressbar" aria-label="已交付比例" :aria-valuenow="progress.donePercent">
-            <span :style="{width:progress.donePercent+'%'}"/>
-          </div>
-          <div class="legend">
-            <span>已交付 {{progress.done}} / {{progress.total}} 项</span>
-            <span>进行中 {{doing}}</span>
-            <span>未开始 {{remaining-doing}}</span>
-          </div>
+        <div class="legend">
+          <span><i class="ongoing"/>进行中 <b>{{doing}}</b></span>
+          <span><i/>未开始 <b>{{remaining-doing}}</b></span>
         </div>
       </div>
       <div class="next" aria-live="polite">
-        <small v-if="businessDate">{{agenda.upcoming.length?'最近安排':remaining?'需要跟进':'交付情况'}}</small>
         <strong v-if="nextStep">{{nextStep}}</strong>
-        <div v-if="progress.behind || progress.blocked || progress.unscheduled" class="risks" :class="{emphasis:!nextStep}">
-          <RouterLink v-if="progress.behind" class="danger" :to="'/projects/'+id+'/work-items?risk=overdue'">逾期未交 {{progress.behind}} 项 →</RouterLink>
+        <div v-if="progress.behind || progress.blocked || progress.unscheduled" class="risks">
+          <RouterLink v-if="progress.behind" class="danger" :to="'/projects/'+id+'/work-items?risk=overdue'">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 4v-.3"/></svg>
+            逾期未交 {{progress.behind}} 项 →
+          </RouterLink>
           <RouterLink v-if="progress.blocked" class="purple" :to="'/projects/'+id+'/work-items?risk=blocked'">受阻 {{progress.blocked}} 项 →</RouterLink>
           <RouterLink v-if="progress.unscheduled" :to="'/projects/'+id+'/work-items?pending=unscheduled'">{{progress.unscheduled}} 项待定截止日 →</RouterLink>
         </div>
@@ -194,48 +200,69 @@ async function saved(node?:NodeItem,options?:{continue?:boolean}) {
 </template>
 
 <style scoped>
-.timeline{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;font-size:14px;overflow-wrap:anywhere}
-.timeline>.surface:not(.gantt){padding:18px 22px;box-shadow:0 3px 12px #233d6606;border-radius:11px}
-.schedule-title,.schedule-actions,.completion,.legend,.risks{display:flex;align-items:center}
-.schedule-title{justify-content:space-between;flex-wrap:wrap;gap:8px}
-.schedule-title h1{margin:0;font-size:24px;letter-spacing:-.02em}
-.schedule-actions{gap:12px}
-.goals{cursor:pointer;background:none;color:var(--blue);border:0;font:inherit;min-height:36px}
+/* 进度和排期共用一个白色工作区，避免摘要和图表被拆成多个大卡片。 */
+:global(.content:has(> .timeline)){background:white;min-height:100vh;--blue:#5057c9;--line:#e6e7ec}
+:global(.content:has(> .timeline) .project-tabs){margin-bottom:24px}
+:global(.content:has(> .timeline) .project-tabs a){border-bottom-width:2px}
+.timeline{
+  --ink:#20232e;--quiet:#667083;--rule:#e7e9ee;--accent:#535ad4;--late:#c4464d;--ok:#168066;
+  display:grid;grid-template-columns:minmax(0,1fr);gap:17px;font-size:14px;overflow-wrap:anywhere;color:var(--ink);
+  font-variant-numeric:tabular-nums
+}
+.timeline>.surface:not(.gantt){box-shadow:none;border-color:var(--rule);border-radius:10px}
+.schedule-title,.schedule-actions,.overview,.completion,.legend,.risks,.legend span,.risks a,.goals{display:flex;align-items:center}
+.schedule-title,.overview{justify-content:space-between;flex-wrap:wrap;gap:12px}
+.schedule-title h1{margin:0;font-size:24px;letter-spacing:-.03em;line-height:1.35}
+.schedule-actions{gap:9px}
+.goals,.schedule-actions .el-button{min-height:34px;font:inherit;gap:6px;border-radius:7px;padding:0 13px;cursor:pointer;box-shadow:0 1px 2px #121a3908}
+.goals{color:#424957;background:white;border:1px solid #dbdde5}
+.goals:hover,.goals[aria-expanded=true]{color:var(--accent);background:#f7f8ff;border-color:#cfd3f1}
 .goals:disabled{cursor:wait}
-.overview{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(260px,1fr);gap:4%;align-items:center;font-variant-numeric:tabular-nums}
-.completion{gap:5%}
-.completion strong{font-size:36px;line-height:1.15;color:var(--navy);letter-spacing:-.035em}
-.breakdown{flex:1}
-.track{overflow:hidden;border-radius:5px;height:11px;background:#e8edf4}
+.schedule-actions .el-button{--el-button-bg-color:var(--accent);--el-button-border-color:var(--accent);--el-button-hover-bg-color:#4249bc;--el-button-hover-border-color:#4249bc}
+.schedule-actions .el-button :deep(span){gap:6px}
+.schedule-actions svg,.risks svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.overview{color:#4d5668;padding-bottom:4px}
+.completion{gap:12px}
+.completion strong{color:var(--ink);font-size:14px;font-weight:600}
+.total{white-space:nowrap;color:var(--ink);font-weight:500}
+.track{overflow:hidden;border-radius:8px;height:7px;background:#e9ebf1;width:clamp(80px,8.5vw,155px)}
 .track span{display:block;height:100%;background:#199276;border-radius:inherit}
-.legend{margin-top:12px;gap:6px clamp(10px,1.8vw,26px);flex-wrap:wrap;color:#405574}
-.legend span{white-space:nowrap}
-.legend span:first-child{font-weight:600;color:#233b5d}
-.next{border-left:1px solid var(--line);padding-left:clamp(20px,3vw,42px);display:grid;gap:6px;align-content:center;min-height:62px}
-.next small{color:#586b86;font-size:13px}
-.next strong{font-size:17px}
-.risks{gap:3px 14px;flex-wrap:wrap;font-size:13px;color:#225bcc}
-.risks.emphasis{font-size:16px;font-weight:600}
-.risks .danger{color:#bf3443}
-.timeline :is(a,.goals):hover{text-decoration:underline}
-@media(max-width:1050px){
-  .overview{grid-template-columns:minmax(0,1.6fr) minmax(218px,1fr)}
+.legend{gap:20px;border-left:1px solid #dedfe6;padding-left:22px;margin-left:8px;line-height:18px}
+.legend span{white-space:nowrap;gap:6px}
+.legend b{color:var(--ink);font-weight:600}
+.legend i{width:13px;height:13px;border:1.5px solid #929ba9;border-radius:50%}
+.legend .ongoing{border-color:var(--accent);background:linear-gradient(90deg,var(--accent) 50%,transparent 50%);box-shadow:inset 0 0 0 1.5px white}
+.next,.risks{display:flex;align-items:center;flex-wrap:wrap;gap:6px 16px}
+.next strong{font-weight:500;color:#373e51}
+.risks{font-size:13px;color:var(--accent)}
+.risks a{min-height:28px;gap:5px}
+.risks .danger{color:var(--late);font-weight:500}
+.risks a:hover{text-decoration:underline;text-underline-offset:3px}
+.risks .danger svg{width:15px;height:15px}
+@media(max-width:850px){
+  .schedule-title h1{font-size:22px}
+  .schedule-actions .el-button,.schedule-actions .goals,.risks a{min-height:44px}
+  .timeline{gap:13px}
+  .overview{gap:6px;font-size:13px}
 }
-@media(max-width:760px){
-  .timeline{gap:12px}
-  .timeline>.surface:not(.gantt){padding:14px}
-  .schedule-title h1{font-size:21px}.schedule-actions{gap:3px}
-  .schedule-actions .el-button{padding:0 9px}
-  .schedule-actions button{min-height:44px}
-  .overview{grid-template-columns:minmax(0,1fr);gap:12px}
-  .completion strong{font-size:30px}
-  .legend{margin-top:6px;gap:4px 12px;font-size:13px}
-  .next{padding:11px 0 0;border:0;border-top:1px solid var(--line);min-height:0;display:flex;align-items:baseline;flex-wrap:wrap;gap:5px 10px}
-  .next strong{font-size:15px}.risks:not(.emphasis){flex-basis:100%}
+@media(max-width:620px){
+  .schedule-title{gap:6px}
+  .schedule-title h1{font-size:20px}
+  .schedule-actions{gap:6px;font-size:13px}
+  .schedule-actions .el-button,.goals{padding:0 9px}
+  .completion,.overview,.next,.legend{flex-wrap:wrap}
+  .completion{width:100%;gap:8px}
+  .track{flex:1;max-width:110px;width:auto;min-width:25px}
+  .legend{gap:10px;padding:0;border:none;margin:0 0 0 auto}
+  .legend span{gap:4px}
+  .legend i{width:11px;height:11px}
+  .next,.risks{gap:3px 10px}
+  .overview{padding:0}
 }
-@media(max-width:510px){
-  .completion{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 12px}
-  .breakdown{display:contents}.legend{grid-column:1/-1}
-  .track{height:9px}.legend{justify-content:space-between;gap:5px;margin:0}.risks.emphasis{font-size:14px}
+@media(max-width:365px){
+  .goals svg{display:none}
+  .schedule-actions .el-button,.goals{padding-inline:6px}
+  .legend{font-size:12px;gap:7px}
+  .legend i{display:none}
 }
 </style>
