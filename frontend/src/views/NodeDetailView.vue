@@ -227,18 +227,18 @@ const delayed = computed(() => !!node.value && hasWorkItemRisk(node.value,'overd
 const lateLabel = computed(() => {
   const end = node.value?.planEnd
   const days = end && businessDate.value ? daysBetween(end, businessDate.value) : 0
-  return days > 0 ? '延期 ' + days + ' 天' : '已延期'
+  return days > 0 ? '逾期 ' + days + ' 天' : '已逾期'
 })
-// 同一句话可同时是进展、延期和受阻原因，在当前页面只展示一份正文。
+// 同一句话可同时是进展、逾期和受阻原因，在当前页面只展示一份正文。
 const reasons = computed(() => {
   const rows: { label: string; text: string; color: string }[] = []
   const block = blocked.value && node.value?.blockedReason
   const delay = delayed.value && node.value?.overdueReason
   if (block && block !== records.value?.latestText) {
-    rows.push({label: block === delay ? '受阻与延期原因' : '受阻原因', text:block, color:'purple'})
+    rows.push({label: block === delay ? '受阻与逾期原因' : '受阻原因', text:block, color:'purple'})
   }
   if (delay && delay !== block && delay !== records.value?.latestText) {
-    rows.push({label:'延期原因',text:delay,color:'danger'})
+    rows.push({label:'逾期原因',text:delay,color:'danger'})
   }
   return rows
 })
@@ -298,16 +298,16 @@ onBeforeRouteLeave(async () => await allowRiskClose() && await leaveNotes())
 onBeforeRouteUpdate(async (to, from) => to.path === from.path || (await allowRiskClose() && await leaveNotes()))
 async function saveRisk() {
   if (!canMutateNode.value || savingRisk.value || notesBusy.value) return
-  if (riskMode.value === 'overdue' && !node.value?.flags.overdue) { ElMessage.warning('工作项已不再延期，未保存的说明仍保留在窗口中'); return }
+  if (riskMode.value === 'overdue' && !node.value?.flags.overdue) { ElMessage.warning('工作项已不再逾期，未保存的说明仍保留在窗口中'); return }
   const reason = riskReason.value.trim()
-  if (!reason) { ElMessage.warning(riskMode.value === 'block' ? '请填写具体受阻原因' : '请填写延期说明'); return }
+  if (!reason) { ElMessage.warning(riskMode.value === 'block' ? '请填写具体受阻原因' : '请填写逾期说明'); return }
   savingRisk.value = true
   try {
     if (riskMode.value === 'block') await api('POST', '/nodes/' + id.value + '/block', { reason })
     else await api('PUT', '/nodes/' + id.value + '/overdue-reason', { reason })
     riskBaseline.value = riskReason.value; riskDialog.value = false
     await load(true)
-    ElMessage.success(riskMode.value === 'block' ? '受阻原因已保存' : '延期说明已更新，延期状态仍按计划日期计算')
+    ElMessage.success(riskMode.value === 'block' ? '受阻原因已保存' : '逾期说明已更新，截止日未变')
   } catch (e) { ElMessage.error((e as Error).message); await load(true) }
   finally { savingRisk.value = false }
 }
@@ -369,7 +369,7 @@ function pick(source: Record<string, unknown>, keys: string[]) {
           <h1>{{ node.name }}</h1>
           <el-tag :type="NODE_STATUS_TYPES[node.status]">{{ NODE_STATUS_LABELS[node.status] }}</el-tag>
           <span v-if="blocked" class="status-label purple">受阻</span>
-          <button v-if="delayed && canMutateNode && !noteDraft.state.editingId" class="status-label explain-delay danger" :disabled="nodeActionsBusy" title="写进展并说明延期" @click="records?.explain()">{{ lateLabel }}</button>
+          <button v-if="delayed && canMutateNode && !noteDraft.state.editingId" class="status-label explain-delay danger" :disabled="nodeActionsBusy" title="写进展并说明逾期" @click="records?.explain()">{{ lateLabel }}</button>
           <span v-else-if="delayed" class="status-label danger">{{ lateLabel }}</span>
         </div>
         <div v-if="canMutateNode || canEditDoneInfo || canReopen" class="task-commands">
@@ -386,7 +386,7 @@ function pick(source: Record<string, unknown>, keys: string[]) {
                 <el-dropdown-item v-if="canMutateNode && pm" command="delivery">补记交付</el-dropdown-item>
                 <el-dropdown-item v-if="canReopen && !canUndoDone" command="reopen">重新打开</el-dropdown-item>
                 <el-dropdown-item v-if="canMutateNode && blocked" command="block">修改受阻原因</el-dropdown-item>
-                <el-dropdown-item v-if="canMutateNode && delayed && node.overdueReason" command="overdue">修改延期说明</el-dropdown-item>
+                <el-dropdown-item v-if="canMutateNode && delayed && node.overdueReason" command="overdue">修改逾期说明</el-dropdown-item>
                 <el-dropdown-item v-if="canCorrectDates" command="dates">纠正实际日期</el-dropdown-item>
                 <el-dropdown-item v-if="canMove" command="move">移动任务</el-dropdown-item>
                 <el-dropdown-item v-if="canMutateNode" command="cancel" divided><span class="danger">取消任务</span></el-dropdown-item>
@@ -485,7 +485,7 @@ function pick(source: Record<string, unknown>, keys: string[]) {
       <WorkItemFormDialog v-model="workItemDialog" :open-schedule="openSchedule" :project-id="node.projectId" :work-item="node" :members="members" @saved="load(true)" />
       <BugReportDialog v-model="bugDialog" :project-id="node.projectId" :node-id="node.id" @saved="bugSaved" />
       <WorkItemCorrectionDialog v-model="correctionDialog" :node="node" :members="members" :modules="modules" :business-date="businessDate" :mode="correctionMode" @saved="onCorrectionSaved" @refresh="load(true)" />
-      <el-dialog :model-value="riskDialog" :title="riskMode === 'block' ? '更新受阻原因' : '更新延期说明'" width="min(560px, calc(100vw - 28px))" :close-on-click-modal="false" :before-close="closeRisk" @update:model-value="riskDialog = $event"><el-form label-position="top" :disabled="savingRisk"><el-form-item :label="riskMode === 'block' ? '受阻原因' : '延期说明'" required><el-input v-model="riskReason" type="textarea" :rows="5" /></el-form-item><p v-if="riskMode === 'overdue'" class="muted">更新说明不会自动调整计划日期。</p></el-form><template #footer><el-button :disabled="savingRisk" @click="closeRisk()">取消</el-button><el-button type="primary" :loading="savingRisk" :disabled="!canMutateNode || (riskMode === 'overdue' && !node.flags.overdue)" @click="saveRisk">{{ riskMode === 'block' ? '保存原因' : '保存说明' }}</el-button></template></el-dialog>
+      <el-dialog :model-value="riskDialog" :title="riskMode === 'block' ? '更新受阻原因' : '更新逾期说明'" width="min(560px, calc(100vw - 28px))" :close-on-click-modal="false" :before-close="closeRisk" @update:model-value="riskDialog = $event"><el-form label-position="top" :disabled="savingRisk"><el-form-item :label="riskMode === 'block' ? '受阻原因' : '逾期说明'" required><el-input v-model="riskReason" type="textarea" :rows="5" /></el-form-item><p v-if="riskMode === 'overdue'" class="muted">更新说明不会自动调整计划日期。</p></el-form><template #footer><el-button :disabled="savingRisk" @click="closeRisk()">取消</el-button><el-button type="primary" :loading="savingRisk" :disabled="!canMutateNode || (riskMode === 'overdue' && !node.flags.overdue)" @click="saveRisk">{{ riskMode === 'block' ? '保存原因' : '保存说明' }}</el-button></template></el-dialog>
     </template>
     <div v-else-if="loading" class="surface empty">正在加载工作项…</div>
   </div>

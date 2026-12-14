@@ -6,7 +6,7 @@ const doneModule = { id: 4, projectId: 1, name: '会员中心', ownerId: 2, owne
   { id: 302, projectId: 1, moduleId: 4, name: '会员积分', type: 'FEATURE', status: 'NOT_STARTED', ownerId: 2, ownerName: '李经理', planStart: '2026-11-02', planEnd: '2026-11-10', progress: 0, flags: { overdue: false, near: false, blocked: false } }
 ] }
 
-/** 共享夹具里 107 计划 10-20 结束、今天 10-27 仍进行中，真实后端会标为延期；这里补齐该标记。 */
+/** 共享夹具里 107 计划 10-20 结束、今天 10-27 仍进行中，真实后端会标为逾期；这里补齐该标记。 */
 async function realisticTimeline(page, state, override = node => node) {
   state.extraModules.push(doneModule)
   await page.route('**/api/projects/1/timeline', async route => {
@@ -29,8 +29,8 @@ test('overview breaks the work due by today into delivered and overdue', async (
   await expect(summary.getByRole('progressbar', { name: '已登记任务交付比例' })).toHaveAttribute('aria-valuenow', '25')
   await expect(summary.getByRole('progressbar', { name: '时间进度' })).toBeVisible()
   const card = page.getByRole('region', { name: '功能模块' }).getByRole('link', { name: /订单与支付/ })
-  await expect(card).toContainText('1 项延期')
-  await summary.getByRole('link', { name: '查看延期 →' }).click()
+  await expect(card).toContainText('1 项逾期')
+  await summary.getByRole('link', { name: '查看逾期 →' }).click()
   await expect(page).toHaveURL('/projects/1/work-items?risk=overdue')
 })
 
@@ -39,12 +39,12 @@ test('timeline puts upcoming starts first, separates late work and counts actual
   await realisticTimeline(page, state)
   await page.goto('/projects/1/timeline')
   const summary = page.getByRole('region', { name: '项目进度' })
-  await expect(summary.getByRole('link',{name:'延期 2 项 →'})).toHaveAttribute('href','/projects/1/work-items?risk=overdue')
+  await expect(summary.getByRole('link',{name:'逾期未交 2 项 →'})).toHaveAttribute('href','/projects/1/work-items?risk=overdue')
   await expect(summary).toContainText('已交付 1 / 4')
   await expect(summary.getByRole('progressbar')).toHaveAttribute('aria-valuenow','25')
   await expect(page.locator('.late.agenda-task')).toHaveCount(2)
-  await expect(page.locator('.late.agenda-task').filter({hasText:'10/19'})).toContainText('延期 1 天')
-  await expect(page.locator('.late.agenda-task').filter({hasText:'10/01'})).toContainText('延期 7 天')
+  await expect(page.locator('.late.agenda-task').filter({hasText:'10/19'})).toContainText('逾期 1 天')
+  await expect(page.locator('.late.agenda-task').filter({hasText:'10/01'})).toContainText('逾期 7 天')
   await expect(page.locator('.agenda-task')).toHaveCount(3)
   await expect(page.locator('.upcoming')).toContainText('会员积分')
   await expect(page.locator('.upcoming')).toContainText('11/10')

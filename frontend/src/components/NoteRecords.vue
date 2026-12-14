@@ -58,7 +58,7 @@ const submitText = computed(() => {
   if (draft.editingId) return '保存'
   if (markBlocked.value && explainDelay.value) return '发布并更新风险'
   if (markBlocked.value) return '发布并标记受阻'
-  if (explainDelay.value) return '发布并说明延期'
+  if (explainDelay.value) return '发布并说明逾期'
   return props.node ? '发布进展' : '更新进展'
 })
 
@@ -229,7 +229,7 @@ defineExpose({ save, uploading, saving, deleting, reload: load, explain, latestT
       </MarkdownEditor>
       <div class="note-composer-actions">
         <div v-if="canMark || canExplain" class="progress-flags">
-          <el-checkbox v-if="canExplain" v-model="explainDelay" :disabled="pending">{{ node?.overdueReason ? '同时更新延期说明' : '同时说明延期' }}</el-checkbox>
+          <el-checkbox v-if="canExplain" v-model="explainDelay" :disabled="pending">{{ node?.overdueReason ? '同时更新逾期说明' : '同时说明逾期' }}</el-checkbox>
           <el-checkbox v-if="canMark" v-model="markBlocked" :disabled="pending">同时标记受阻</el-checkbox>
         </div>
         <div class="note-composer-buttons">
@@ -246,7 +246,7 @@ defineExpose({ save, uploading, saving, deleting, reload: load, explain, latestT
         <span v-if="named(note)" class="note-file">📄 {{ note.title || '进展记录.md' }}</span>
         <strong>{{ note.authorName }}</strong>
         <span v-if="node && note === notes[0] && hasWorkItemRisk(node,'blocked') && note.content === node.blockedReason" class="purple">受阻原因</span>
-        <span v-if="node && note === notes[0] && hasWorkItemRisk(node,'overdue') && note.content === node.overdueReason" class="danger">延期说明</span>
+        <span v-if="node && note === notes[0] && hasWorkItemRisk(node,'overdue') && note.content === node.overdueReason" class="danger">逾期说明</span>
         <time>{{ formatDateTime(note.createdAt) }}</time>
         <time v-if="note.updatedAt" class="note-edited" :title="note.updatedByName ? `最后编辑：${note.updatedByName}` : ''">编辑于 {{ formatDateTime(note.updatedAt) }}<template v-if="note.updatedByName"> · {{ note.updatedByName }}</template></time>
         <el-dropdown v-if="node" trigger="click">

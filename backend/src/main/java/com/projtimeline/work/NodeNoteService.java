@@ -59,7 +59,7 @@ public class NodeNoteService {
             throw BusinessException.conflict("任务已受阻，请核对已有原因");
         if (explain) {
             if (state.get("planEnd") == null || !Objects.equals(state.get("planEnd"), date(body, "expectedPlanEnd")))
-                throw BusinessException.conflict("截止日已变化，请刷新后核对延期说明");
+                throw BusinessException.conflict("截止日已变化，请刷新后核对逾期说明");
             work.overdueReason(nodeId, content);
         }
         if (block) work.block(nodeId, content);

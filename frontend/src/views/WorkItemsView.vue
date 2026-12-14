@@ -47,7 +47,7 @@ const manager = computed(() => members.value.find(member => member.projectRole =
 const dueToday = (node: NodeItem) => !!businessDate.value && isOpen(node) && node.planEnd === businessDate.value
 const scopes = computed(() => [
   { label: '未交付', count: progress.value.total - progress.value.done, patch: {} },
-  { label: '延期', count: progress.value.behind, patch: {risk:'overdue'} },
+  { label: '逾期', count: progress.value.behind, patch: {risk:'overdue'} },
   { label: '受阻', count: progress.value.blocked || 0, patch: {risk:'blocked'} },
   { label: '今天到期', count: allNodes.value.filter(dueToday).length, patch: {pending:'today'} },
   { label: '待排期', count: progress.value.unscheduled || 0, patch: {pending:'unscheduled'} },
@@ -451,7 +451,7 @@ onBeforeRouteLeave(() => { saveState() })
       <div class="work-toolbar">
         <div class="work-summary" role="group" aria-label="任务范围">
           <button v-for="scope in scopes" :key="scope.label" :aria-pressed="selected(scope.patch)" @click="setScope(scope.patch)">
-            {{ scope.label }} <b :class="{danger:scope.label==='延期' && scope.count, purple:scope.label==='受阻' && scope.count}">{{ scope.count }}</b>
+            {{ scope.label }} <b :class="{danger:scope.label==='逾期' && scope.count, purple:scope.label==='受阻' && scope.count}">{{ scope.count }}</b>
           </button>
         </div>
         <div class="tools">
@@ -473,7 +473,7 @@ onBeforeRouteLeave(() => { saveState() })
           <el-select v-model="filters.module" aria-label="所属位置"><el-option label="全部位置" value="all" /><el-option v-for="module in project.modules" :key="module.id" :label="module.name" :value="String(module.id)" /><el-option label="项目任务" value="project" /></el-select>
           <el-select v-model="filters.owner" aria-label="负责人"><el-option label="全部负责人" value="all" /><el-option v-for="member in members" :key="member.id" :label="member.name" :value="String(member.id)" /></el-select>
           <el-select v-model="filters.status" aria-label="任务状态"><el-option label="未交付" value="OPEN" /><el-option label="全部状态（不含已取消）" value="ALL" /><el-option v-for="(label, status) in NODE_STATUS_LABELS" :key="status" :label="label" :value="status" /></el-select>
-          <el-select v-model="filters.risk" clearable placeholder="全部风险" aria-label="风险"><el-option label="延期或受阻" value="exception" /><el-option label="已延期" value="overdue" /><el-option label="受阻" value="blocked" /><el-option label="临近到期" value="near" /></el-select>
+          <el-select v-model="filters.risk" clearable placeholder="全部风险" aria-label="风险"><el-option label="逾期或受阻" value="exception" /><el-option label="已逾期" value="overdue" /><el-option label="受阻" value="blocked" /><el-option label="临近到期" value="near" /></el-select>
           <el-select v-model="filters.pending" clearable placeholder="全部待处理" aria-label="待处理"><el-option label="今天到期" value="today" /><el-option label="待排期" value="unscheduled" /><el-option label="未分配" value="unassigned" /></el-select>
           <el-checkbox v-if="hasManagement" v-model="filters.mine">我的管理范围</el-checkbox>
 
@@ -541,7 +541,7 @@ onBeforeRouteLeave(() => { saveState() })
                   <div class="name-cell">
                     <RouterLink class="task-title" :to="'/nodes/'+node.id">{{ node.name }}</RouterLink>
                     <el-tag size="small" :type="NODE_STATUS_TYPES[node.status]">{{ NODE_STATUS_LABELS[node.status] }}</el-tag>
-                    <el-tag v-if="hasWorkItemRisk(node,'overdue')" size="small" type="danger">已延期</el-tag>
+                    <el-tag v-if="hasWorkItemRisk(node,'overdue')" size="small" type="danger">已逾期</el-tag>
                     <el-tag v-if="hasWorkItemRisk(node,'blocked')" size="small" type="warning">受阻</el-tag>
                     <el-tag v-if="dueToday(node)" size="small" type="warning">今天到期</el-tag>
                     <RouterLink v-if="group.key==='flat' && node.moduleId" class="muted module-link" :to="'/projects/'+id+'/modules/'+node.moduleId">{{ node.moduleName }}</RouterLink>

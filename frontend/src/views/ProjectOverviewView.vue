@@ -31,7 +31,7 @@ const target = computed(() => props.today ? props.project.stageTargets.filter(t 
           <section aria-label="功能模块" class="module-summary">
             <RouterLink v-for="module in project.modules" :key="module.id" :to="'/projects/'+project.id+'/modules/'+module.id">
               {{ module.name }} · {{ module.ownerName }} · {{ workItemCounts(module.nodes || []).done }}/{{ workItemCounts(module.nodes || []).total }} 已交付
-              <span v-if="module.nodes?.some(n => hasWorkItemRisk(n,'overdue'))" class="danger">{{ module.nodes.filter(n => hasWorkItemRisk(n,'overdue')).length }} 项延期</span>
+              <span v-if="module.nodes?.some(n => hasWorkItemRisk(n,'overdue'))" class="danger">{{ module.nodes.filter(n => hasWorkItemRisk(n,'overdue')).length }} 项逾期</span>
             </RouterLink>
           </section>
           <div class="page-actions">
