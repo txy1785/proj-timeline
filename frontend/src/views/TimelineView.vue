@@ -99,7 +99,7 @@ async function saved(node?:NodeItem,options?:{continue?:boolean}) {
 </script>
 
 <template>
-  <div v-if="project" class="schedule">
+  <div v-if="project" class="schedule" :class="{'chart-page':chart}">
     <header class="schedule-title">
       <h1>任务排期</h1>
       <div class="schedule-actions">
@@ -129,7 +129,7 @@ async function saved(node?:NodeItem,options?:{continue?:boolean}) {
         <RouterLink v-if="progress.behind" class="danger" :to="'/projects/'+id+'/work-items?risk=overdue'">延期 {{progress.behind}} 项 →</RouterLink>
       </div>
     </div>
-    <ScheduleChart v-if="chart && (nodes.length || project.stageTargets.length)" :project="project" :business-date="businessDate" :members="members" :disabled="planning" @busy="savingDate=$event" @changed="refresh"/>
+    <ScheduleChart v-if="chart && (nodes.length || project.stageTargets.length)" :nodes="nodes" :goals="project.stageTargets" :business-date="businessDate" :members="members" :disabled="planning" @busy="savingDate=$event" @changed="refresh"/>
     <section v-else-if="agenda.length" class="surface agenda" aria-label="按截止日排列的任务">
       <article v-for="group in agenda" :key="group.date" class="date-group" :class="{late:group.overdue, today:group.offset===0}">
         <div class="axis">
@@ -192,7 +192,17 @@ async function saved(node?:NodeItem,options?:{continue?:boolean}) {
 .schedule .scope button{padding:0 12px}
 .schedule .schedule-toolbar .scope button:hover,.schedule .schedule-toolbar .scope button[aria-pressed=true]{background:#e5edff;color:#174ebb}
 .scope b{margin-left:2px}
-.chart-progress{gap:16px}
+.chart-progress{gap:16px;color:#475b78}
+.chart-page{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:12px;align-items:center}
+.chart-page>*{grid-column:1/-1;min-width:0}
+.chart-page .schedule-title{grid-row:1;grid-column:2}
+.chart-page h1{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+.chart-page .schedule-toolbar{grid-row:1;grid-column:1;justify-content:flex-start;gap:12px 20px}
+@media(max-width:720px){
+  .chart-page .schedule-title{grid-row:1;grid-column:1/-1}
+  .chart-page h1{position:static;clip-path:none;width:auto;height:auto}
+  .chart-page .schedule-toolbar{grid-row:2;grid-column:1/-1}
+}
 .agenda{padding:0 26px;overflow-wrap:anywhere}
 .date-group{display:grid;grid-template-columns:155px minmax(0,1fr);gap:32px;position:relative}
 .date-group+.date-group{border-top:1px solid var(--line)}
