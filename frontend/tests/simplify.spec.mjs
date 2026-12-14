@@ -68,7 +68,7 @@ test('清单和时间线均可两次点击改期，换人仅提交负责人',asy
   await page.getByRole('option',{name:'钱工'}).click()
   await expect(row(page).locator('.owner-cell')).toContainText('钱工')
   await page.goto('/projects/1/timeline?view=chart')
-  await page.locator('.schedule-work-item').filter({hasText:'订单接口开发'}).locator('.date-bar').click()
+  await button(page,'订单接口开发改截止日').click()
   await day(page,'30').click()
   await expect.poll(()=>puts).toEqual([
     {expectedStatus:'IN_PROGRESS',planEnd:'2026-10-29'},
@@ -211,19 +211,19 @@ test('无开始日保留截止标记，未排期仍显示受阻，详情直接�
   task.planStart=null
   task.flags.blocked=true
   await page.goto('/projects/1/timeline?view=chart')
-  const line=page.locator('.schedule-work-item').filter({hasText:task.name})
-  await expect(line.locator('.schedule-fixed')).toContainText('延期 1 天')
-  await expect(line.locator('.schedule-fixed')).toContainText('受阻')
-  await line.locator('.deadline-marker').click()
+  const line=page.locator('.date-group:has(time)').filter({hasText:task.name})
+  await expect(line).toContainText('延期 1 天')
+  await expect(line).toContainText('受阻')
+  await button(page,task.name+'改截止日').click()
   await day(page,'29').click()
   await expect.poll(()=>puts).toEqual([{expectedStatus:'IN_PROGRESS',planEnd:'2026-10-29'}])
-  await expect(line.locator('.deadline-marker')).toContainText('10/29')
+  await expect(line.locator('time')).toContainText('10月29日')
   task.planEnd=null
   await page.reload()
-  const waiting=page.locator('.waiting-row').filter({hasText:task.name})
+  const waiting=page.locator('.waiting .agenda-task').filter({hasText:task.name})
   await expect(waiting).toContainText('受阻')
   await expect(line).toHaveCount(0)
-  await waiting.locator('.name').click()
+  await waiting.locator('.task-name').click()
   await button(page,'调整计划').click()
   await expect(page.getByRole('dialog',{name:'编辑任务'}).getByText('计划开始日期',{exact:true})).toBeVisible()
 })

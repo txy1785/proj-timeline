@@ -29,62 +29,115 @@ async function sample(page,role='USER',id=2,archived=false) {
   return {project,task,other,puts}
 }
 
-test('日期只写一次，点改期再选一天即归到新日期，原组仍显示延期',async({page})=>{
+test('同日归组，改期后进度摘要和任务位置一起刷新',async({page})=>{
   const {puts}=await sample(page)
   await page.goto('/projects/1/timeline')
   await expect(page.locator('.date-group')).toHaveCount(1)
   await expect(page.getByText('延期 1 天')).toHaveCount(1)
   await expect(page.locator('.agenda-task')).toHaveCount(2)
   await expect(page.locator('.axis')).toContainText('周一')
-  await button(page,'订单接口开发改期').click()
+  await expect(page.getByRole('progressbar')).toHaveAttribute('aria-valuenow','0')
+  await expect(page.locator('.track span')).toHaveCSS('width','0px')
+  await button(page,'订单接口开发改截止日').click()
   await page.locator('.el-date-table:visible td.available').filter({has:page.getByText('29',{exact:true})}).first().click()
   await expect(page.locator('.date-group')).toHaveCount(2)
   expect(puts).toEqual([{expectedStatus:'IN_PROGRESS',planEnd:'2026-10-29'}])
-  await expect(page.locator('.date-group').last()).toContainText('10月29日')
-  await expect(page.locator('.date-group').last()).not.toContainText('延期')
-  await button(page,'延期 1').click()
-  await expect(page.locator('.agenda-task')).toHaveCount(1)
-  await expect(page.locator('.agenda-task')).toContainText('原功能工作项')
+  await expect(page.locator('.upcoming')).toContainText('10月29日')
+  await expect(page.locator('.upcoming')).not.toContainText('延期')
+  await expect(page.locator('.next')).toContainText('10月29日 · 1 项到期')
+  await expect(page.locator('.late .agenda-task')).toHaveCount(1)
+  await expect(page.locator('.late')).toContainText('原功能工作项')
+  await expect(page.locator('.risks')).toContainText('延期 1 项')
 })
 
-test('目标、无截止日和已交付任务按实际日期信息显示，筛选无重复',async({page})=>{
+test('今天的阶段目标、待安排、延期和交付各有归属，保留历史风险但不当成新风险',async({page})=>{
   const {project,other}=await sample(page)
   other.planEnd=null
   other.flags={blocked:true,overdue:false,near:false}
   project.stageTargets.push({id:100,name:'第一次演示',targetDate:'2026-10-27',progress:15})
   project.projectWorkItems.push({...other,id:109,status:'DONE',name:'已交付的任务',actualEnd:'2026-10-24'})
   await page.goto('/projects/1/timeline')
-  await expect(page.locator('.axis h2')).toHaveText(['10月26日','10月27日','未设截止日'])
+  await expect(page.locator('.next')).toContainText('今天 · 1 个阶段目标')
+  await expect(page.locator('.axis time')).toHaveText(['10月27日','10月26日'])
   await expect(page.locator('.day-goal')).toContainText('第一次演示')
   await expect(page.locator('.day-goal')).toHaveAttribute('href','/projects/1/settings?tab=targets')
-  await expect(page.locator('.date-group').last()).toContainText('2026-10-24 交付')
-  await button(page,'待排期 1').click()
-  await expect(page.locator('.agenda-task')).toHaveCount(1)
-  await expect(page.locator('.agenda-task')).toContainText('受阻')
+  await expect(page.locator('.delivery-day time')).toHaveText('2026-10-24')
+  await expect(page.locator('.waiting .agenda-task')).toHaveCount(1)
+  await expect(page.locator('.waiting')).toContainText('受阻')
   await expect(button(page,'原功能工作项定截止日')).toBeVisible()
-  await button(page,'已交付 1').click()
-  await expect(page.locator('.agenda-task')).not.toContainText('受阻')
-  await expect(page.locator('.reschedule')).toHaveCount(0)
+  await expect(page.locator('.risks .purple')).toHaveAttribute('href','/projects/1/work-items?risk=blocked')
+  await expect(page.locator('.history')).not.toContainText('受阻')
+  await expect(page.locator('.history .reschedule')).toHaveCount(0)
 })
 
-test('单日排期有完整的星期和日期，宽屏填满，手机默认聚焦有任务的列',async({page})=>{
+test('旧链接也只打开一条时间线，各宽度无需横向滚动或切换视图',async({page})=>{
   await sample(page)
-  await page.goto('/projects/1/timeline')
+  await page.goto('/projects/1/timeline?view=chart')
+  await expect(page.locator('.axis time')).toHaveAttribute('datetime','2026-10-26')
+  await expect(page.getByRole('button',{name:/排期图|按截止日/})).toHaveCount(0)
   for(const width of [320,390,780,1366]) {
     await fit(page,width)
-    await expect(button(page,'订单接口开发改期')).toBeInViewport()
+    await expect(button(page,'订单接口开发改截止日')).toBeInViewport()
+    await expect(page.getByRole('region',{name:'项目进度'})).toBeInViewport()
+    await expect(page.locator('.axis time')).toBeInViewport()
   }
-  await button(page,'排期图').click()
-  await expect(page.locator('.schedule-period')).toHaveCount(7)
-  await expect(page.locator('.schedule-period').first()).toHaveText('周一10/26')
-  await expect(page.locator('.schedule-goals')).toHaveCount(0)
-  await expect(page.locator('.date-bar span')).toHaveText(['10/26','10/26'])
-  await expect.poll(()=>page.locator('.schedule-scroll').evaluate(el=>Math.abs(el.clientWidth-el.firstElementChild.offsetWidth))).toBeLessThanOrEqual(1)
-  for(const width of [390,320]) {
-    await fit(page,width)
-    await expect(page.locator('.date-bar').first()).toBeInViewport()
-    expect(await page.locator('.date-bar').first().evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true)
-  }
+})
+
+test('未开工提示最近开始日并同列截止日，同一天的到期和开始不重复，跨年不丢年份',async({page})=>{
+  const {project,task,other}=await sample(page)
+  Object.assign(task,{planStart:null,planEnd:'2026-10-28',flags:{overdue:false}})
+  Object.assign(other,{status:'NOT_STARTED',planStart:'2026-10-28',planEnd:'2027-01-02',flags:{overdue:false}})
+  project.projectWorkItems.push({...other,id:108,name:'仅计划开始',planStart:'2027-01-03',planEnd:null})
+  project.stageTargets.push({id:100,name:'旧目标',targetDate:'2026-10-01',progress:55})
+  await page.goto('/projects/1/timeline')
+  await expect(page.locator('.next')).toContainText('明天 · 1 项到期，1 项开始')
+  await expect(page.locator('.axis time')).toHaveText(['10月28日','2027年1月3日'])
+  await expect(page.locator('.event')).toHaveText(['截止','开始','开始'])
+  await expect(page.locator('.agenda-task')).toHaveCount(3)
+  await expect(page.locator('.agenda-task').nth(1)).toContainText('2027年1月2日截止')
+  await expect(page.locator('.agenda-task').last()).toContainText('截止日未定')
+  await expect(button(page,'原功能工作项改截止日')).toBeVisible()
+  await expect(button(page,'仅计划开始定截止日')).toBeVisible()
+  await expect(page.locator('.next a')).toHaveAttribute('href','/projects/1/work-items?pending=unscheduled')
+  await expect(page.locator('.closed')).toContainText('旧目标')
+  await expect(page.locator('.late,.waiting')).toHaveCount(0)
+})
+
+test('业务日期读取失败不把过去的任务和目标说成未来，恢复后重新分组',async({page})=>{
+  const {project}=await sample(page)
+  project.stageTargets.push({id:101,name:'已经过去的目标',targetDate:'2026-10-15'})
+  let offline=true
+  await page.route('**/api/context',route=>offline
+    ? route.fulfill({status:500,json:{code:500,msg:'日期读取失败'}})
+    : reply(route,{businessDate:'2026-10-27',timeZone:'Asia/Shanghai',unreadCount:0}))
+  await page.goto('/projects/1/timeline')
+  await expect(page.locator('.agenda h2')).toContainText('按计划日期')
+  await expect(page.locator('.timeline')).not.toContainText('最近安排')
+  await expect(page.locator('.agenda-task .danger')).toHaveCount(2)
+  await expect(page.locator('.axis b')).toHaveCount(0)
+  offline=false
+  await button(page,'重新读取').click()
+  await expect(page.locator('.late .axis')).toContainText('延期 1 天')
+  await expect(page.locator('.upcoming')).toHaveCount(0)
+  await expect(page.locator('.closed')).toContainText('已经过去的目标')
+})
+
+test('页面保持打开跨过业务日，顶部延期数和任务分组同步',async({page})=>{
+  await page.clock.install()
+  const {task}=await sample(page)
+  let businessDate='2026-10-27'
+  task.planEnd=businessDate
+  task.flags.overdue=false
+  await page.route('**/api/context',route=>reply(route,{businessDate,timeZone:'Asia/Shanghai',unreadCount:0}))
+  await page.goto('/projects/1/timeline')
+  await expect(page.locator('.next')).toContainText('今天 · 1 项到期')
+  await expect(page.locator('.risks')).toContainText('延期 1 项')
+  task.flags.overdue=true
+  businessDate='2026-10-28'
+  await page.clock.fastForward(61000)
+  await expect(page.locator('.risks')).toContainText('延期 2 项')
+  await expect(page.locator('.late .agenda-task')).toHaveCount(2)
+  await expect(page.locator('.upcoming')).toHaveCount(0)
 })
 
 const common = {projectId:1,category:'DOC',categoryName:'需求文档',version:1,createdAt:'2026-10-26T12:30:00',sizeBytes:200,uploaderName:'李经理',uploaderId:2}
@@ -191,11 +244,10 @@ test('项目导航直接进入每周进展与设置，模块入口和分组操�
   await expect(tabs.getByRole('link',{name:'每周进展'})).toHaveAttribute('aria-current','page')
 })
 
-test('改期保存期间保留当前行且不能切换视图，返回后两个视图日期一致',async({page})=>{
+test('改期保存期间保留当前行、锁住并行编辑，刷新后可继续改截止日',async({page})=>{
   const {task}=await sample(page)
   let release
   let gate
-  const waitForSave=()=>{ gate=new Promise(resolve=>{release=resolve}) }
   await page.route('**/api/nodes/106',async route=>{
     const body=route.request().postDataJSON()
     await gate
@@ -204,32 +256,22 @@ test('改期保存期间保留当前行且不能切换视图，返回后两个�
     await reply(route,task)
   })
   await page.goto('/projects/1/timeline')
-  const change=button(page,'订单接口开发改期')
-  const chart=button(page,'排期图')
-  const days=button(page,'按截止日')
-  const selectDay=async day=>page.locator('.el-date-table:visible td.available').filter({has:page.getByText(day,{exact:true})}).first().click()
+  const change=button(page,'订单接口开发改截止日')
   await change.click()
   await expect(page.locator('.el-date-table:visible')).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(change).toBeVisible()
-  waitForSave()
-  await change.click()
-  await selectDay('28')
-  await expect(chart).toBeDisabled()
-  await expect(button(page,'延期 2')).toBeDisabled()
-  release()
-  await expect(page.locator('.axis h2').last()).toHaveText('10月28日')
-  await chart.click()
-  const row=page.locator('.schedule-work-item').filter({hasText:'订单接口开发'})
-  await expect(row.locator('.date-bar')).toContainText('10/28')
-  waitForSave()
-  await row.locator('.date-bar').click()
-  await selectDay('29')
-  await expect(days).toBeDisabled()
-  release()
-  await expect(row.locator('.date-bar')).toContainText('10/29')
-  await days.click()
-  await expect(page.locator('.axis h2').last()).toHaveText('10月29日')
+  for (const day of ['28','29']) {
+    gate=new Promise(resolve=>{release=resolve})
+    await change.click()
+    await page.locator('.el-date-table:visible td.available').filter({has:page.getByText(day,{exact:true})}).first().click()
+    await expect(button(page,'阶段目标')).toBeDisabled()
+    await expect(button(page,'原功能工作项改截止日')).toBeDisabled()
+    await expect(page.locator('.agenda-task')).toHaveCount(2)
+    release()
+    await expect(page.locator('.upcoming time')).toHaveText('10月'+day+'日')
+    await expect(change).toBeEnabled()
+  }
 })
 
 test('历史周报不把当时没统计的进展报成零，空数组显示真实零项',async({page})=>{
@@ -246,7 +288,7 @@ test('历史周报不把当时没统计的进展报成零，空数组显示真�
   await expect(button(page,'发布周报')).toHaveCount(0)
 })
 
-test('排期图分开待排任务、实际交付和原计划，缺日期不补造时间条',async({page})=>{
+test('首屏展示真实交付率和三项待安排，实际交付按日展开可见原计划',async({page})=>{
   const {project,task,other}=await sample(page)
   for (const item of [task,other]) Object.assign(item,{planStart:null,planEnd:null,flags:{blocked:false,overdue:false,near:false}})
   project.projectWorkItems.push({...other,id:108,name:'未开始的任务',status:'NOT_STARTED'})
@@ -257,40 +299,43 @@ test('排期图分开待排任务、实际交付和原计划，缺日期不补�
       flags:{blocked:true,overdue:true,near:false}})
   }
   await page.goto('/projects/1/timeline?view=chart')
-  await expect(page.locator('.chart-progress')).toContainText('已交付 11 / 14')
-  await expect(page.locator('.waiting-row')).toHaveCount(3)
+  await expect(page.locator('.overview')).toContainText('已交付 11 / 14')
+  await expect(page.getByRole('progressbar')).toHaveAttribute('aria-valuenow','79')
+  await expect(page.locator('.overview')).toContainText('3 项待定截止日')
+  await expect(page.locator('.risks')).not.toContainText('延期')
+  await expect(page.locator('.agenda-task')).toHaveCount(3)
+  await expect(page.locator('.agenda-task').last()).toBeInViewport()
+  await expect(page.locator('.waiting .agenda-task')).toHaveCount(3)
   await expect(page.locator('.schedule-grid')).toHaveCount(0)
-  await expect(page.locator('.delivery-day summary strong')).toHaveText(['1 项','8 项','2 项'])
-  await expect(page.locator('.delivery-day time')).toHaveText(['2026-10-03','2026-10-05','2026-10-06'])
+  await expect(page.locator('.delivery-day summary strong')).toHaveText(['2 项','8 项','1 项'])
+  await expect(page.locator('.delivery-day time')).toHaveText(['2026-10-06','2026-10-05','2026-10-03'])
   const day=page.locator('.delivery-day').nth(1)
   await day.locator('summary').click()
   await expect(day.getByRole('link')).toHaveCount(8)
   await expect(day.getByRole('link',{name:'历史交付 8'})).toHaveAttribute('href','/nodes/208')
   await expect(day).not.toContainText('受阻')
-  await button(page,'查看原排期').click()
-  await expect(page.locator('.history .date-bar')).toHaveCount(6)
-  await expect(page.locator('.history .missing-plan')).toContainText('5 项')
+  await expect(day.locator('li').first()).toContainText('原计划 2026-09-28 至 2026-09-30')
+  await expect(day.locator('li').last()).not.toContainText('原计划')
   await expect(page.locator('.history .change-date')).toHaveCount(0)
-  await expect(page.locator('.history')).not.toContainText('历史交付 8')
-  await button(page,'返回实际交付').click()
   for(const width of [320,390,780,1366]) await fit(page,width)
 })
 
-test('待排期直接定截止日，同步移到排期图，只有截止日时不画工期',async({page})=>{
+test('待排期直接定截止日，同步移入日期组，只有截止日时不画工期',async({page})=>{
   const {project,task,puts}=await sample(page)
   task.planStart=null
   task.planEnd=null
   task.flags={blocked:true,overdue:false,near:false}
   project.projectWorkItems=[]
   await page.goto('/projects/1/timeline?view=chart')
-  await expect(page.locator('.waiting-row')).toContainText('受阻')
+  await expect(page.locator('.waiting .agenda-task')).toContainText('受阻')
   await button(page,'订单接口开发定截止日').click()
   await page.locator('.el-date-table:visible td.available').nth(10).click()
-  await expect(page.locator('.deadline-marker')).toBeVisible()
+  await expect(page.locator('.axis time')).toBeVisible()
   await expect(page.locator('.waiting')).toHaveCount(0)
-  await expect(page.locator('.date-bar')).toHaveCount(0)
-  await expect(page.locator('.schedule-fixed').getByText('受阻')).toHaveCount(1)
+  await expect(page.locator('.task-info')).not.toContainText('开始')
+  await expect(page.locator('.status').getByText('受阻')).toHaveCount(1)
   expect(puts).toEqual([{expectedStatus:'IN_PROGRESS',planEnd:expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/)}])
+  await expect(page.locator('.axis time')).toHaveAttribute('datetime',puts[0].planEnd)
 })
 
 test('已取消和只有实际交付的记录不拉长排期，目标仍保留日期和入口',async({page})=>{
@@ -300,75 +345,76 @@ test('已取消和只有实际交付的记录不拉长排期，目标仍保留�
   Object.assign(task,{status:'DONE',actualEnd:'2026-10-26',planStart:null,planEnd:null})
   project.stageTargets=[{id:55,projectId:1,targetDate:'2026-11-18',name:'验收',progress:70}]
   await page.goto('/projects/1/timeline?view=chart')
-  await expect(page.locator('.schedule-period')).toHaveCount(7)
-  await expect(page.locator('.schedule-goals .deadline-marker')).toHaveText('11/18')
-  await expect(page.getByRole('link',{name:'验收',exact:true})).toHaveAttribute('href','/projects/1/settings?tab=targets')
-  await expect(page.locator('.schedule-work-item,.waiting-row')).toHaveCount(0)
-  await expect(button(page,'查看原排期')).toHaveCount(0)
-  await expect(page.locator('.chart-progress')).toContainText('已交付 1 / 1')
+  await expect(page.locator('.axis time')).toHaveText('11月18日')
+  await expect(page.locator('.day-goal')).toHaveAttribute('href','/projects/1/settings?tab=targets')
+  await expect(page.locator('.agenda-task')).toHaveCount(0)
+  await expect(page.locator('.overview')).toContainText('已交付 1 / 1')
+  await expect(page.locator('.overview')).toContainText('100%')
   await expect(page.locator('.closed summary')).toContainText('已取消')
   await expect(page.locator('.delivery-day time')).toHaveText('2026-10-26')
 })
 
-test('排期范围内无任务时提示恢复全部，不渲染整列空格',async({page})=>{
-  const {task,other}=await sample(page)
-  for(const item of [task,other]) item.planStart=item.planEnd='2026-05-20'
-  await page.goto('/projects/1/timeline?view=chart')
-  await page.locator('.ranges .el-select').first().click()
-  await page.getByRole('option',{name:'本月'}).click()
-  await expect(page.locator('.empty-period')).toContainText('没有排期')
-  await expect(page.locator('.schedule-scroll')).toHaveCount(0)
-  await button(page,'查看全部排期').click()
-  await expect(page.locator('.date-bar')).toHaveCount(2)
+test('空项目、只有取消项和全部完成分别显示，阶段目标仍能从旧链接展开',async({page})=>{
+  const {project,task}=await sample(page)
+  project.modules[0].nodes=[]
+  project.projectWorkItems=[]
+  await page.goto('/projects/1/timeline?view=chart&targets=open')
+  await expect(button(page,'收起阶段目标')).toBeVisible()
+  await expect(page.locator('.empty')).toContainText('还没有任务')
+  project.projectWorkItems.push({...task,status:'CANCELLED'})
+  await page.reload()
+  await expect(page.locator('.empty')).toContainText('现有任务均已取消')
+  await expect(page.getByRole('progressbar')).toHaveCount(0)
+  project.projectWorkItems[0].status='DONE'
+  await page.reload()
+  await expect(page.locator('.next')).toContainText('全部任务已交付')
+  await expect(page.locator('.delivery-day')).toContainText('未记录交付日')
+  await expect(page.locator('.agenda,.empty,.risks')).toHaveCount(0)
 })
 
 for (const [role,archived] of [['VIEWER',false],['USER',true]]) {
-  test('排期图在只读状态下不暴露改期操作 '+role,async({page})=>{
+  test('待安排和有日期的任务在只读状态下都不暴露改期操作 '+role,async({page})=>{
     const {task}=await sample(page,role,role==='VIEWER'?6:2,archived)
     task.planEnd=null
+    task.flags.overdue=false
     await page.goto('/projects/1/timeline?view=chart')
-    await expect(page.locator('.waiting-row')).toHaveCount(1)
-    await expect(page.locator('.date-bar')).toHaveCount(1)
+    await expect(page.locator('.waiting .agenda-task')).toHaveCount(1)
+    await expect(page.locator('.late .agenda-task')).toHaveCount(1)
     await expect(page.locator('.change-date,.task-plan')).toHaveCount(0)
-    await expect(page.locator('.date-bar')).toHaveAccessibleName(/查看任务/)
+    await expect(page.locator('.waiting .task-name')).toHaveAttribute('href','/nodes/106')
   })
 }
 
-test('改到当前范围以外自动展示新排期，避免保存后任务从图上消失',async({page})=>{
-  const {task,puts}=await sample(page)
-  await page.goto('/projects/1/timeline?view=chart')
-  await page.locator('.ranges .el-select').first().click()
-  await page.getByRole('option',{name:'本月'}).click()
-  const row=page.locator('.active-chart .schedule-work-item').filter({hasText:task.name})
-  await row.locator('.date-bar').click()
+test('改到两个月后仍定位到新日期下的任务',async({page})=>{
+  const {task,project,puts}=await sample(page)
+  for(let i=1;i<=15;i++) project.projectWorkItems.push({...task,id:202+i,name:'任务 '+i,planEnd:'2026-11-'+String(i).padStart(2,'0'),flags:{overdue:false}})
+  await page.goto('/projects/1/timeline')
+  const row=page.locator('.agenda-task').filter({hasText:task.name})
+  await row.locator('.change-date').click()
   const picker=row.locator('input')
   await picker.fill('2026-12-09')
   await picker.press('Enter')
   await expect.poll(()=>puts).toEqual([{expectedStatus:'IN_PROGRESS',planEnd:'2026-12-09'}])
-  await expect(page.locator('.ranges')).toContainText('全部排期')
-  await expect(row.locator('.date-bar')).toHaveAccessibleName(/2026-12-09/)
-  await expect(row.locator('.date-bar')).toBeInViewport()
+  await expect(page.locator('.date-group').filter({hasText:task.name}).locator('time')).toHaveAttribute('datetime','2026-12-09')
+  await expect(row).toBeInViewport()
 })
 
-test('不同模块同名任务显示归属，窄屏本月内改期后标记仍在可视区域',async({page})=>{
+test('不同模块同名任务显示归属，窄屏改期后日期仍在可视区域',async({page})=>{
   const {project,task,other}=await sample(page)
   Object.assign(task,{planStart:null,planEnd:'2026-10-25'})
   Object.assign(other,{name:task.name,planStart:null,planEnd:task.planEnd})
   project.modules.push({id:3,projectId:1,name:'会员中心',ownerId:4,ownerName:'赵工',nodes:[{...task,id:311}]})
   await page.setViewportSize({width:390,height:844})
   await page.goto('/projects/1/timeline?view=chart')
-  await expect(page.locator('.schedule-node-label a')).toHaveText(['订单接口开发 · 订单与支付','订单接口开发 · 项目任务','订单接口开发 · 会员中心'])
-  await page.locator('.ranges .el-select').first().click()
-  await page.getByRole('option',{name:'本月'}).click()
-  const row=page.locator('.schedule-work-item').filter({hasText:'订单与支付'})
-  await button(page,'订单接口开发 · 订单与支付改期').click()
+  await expect(page.locator('.task-name')).toHaveText([task.name,task.name,task.name])
+  await expect(page.locator('.task-info')).toHaveText(['订单与支付','会员中心','项目任务'])
+  await expect(page.getByRole('link',{name:'订单接口开发 · 会员中心'})).toHaveAttribute('href','/nodes/311')
+  await expect(page.getByRole('link',{name:'会员中心',exact:true})).toHaveAttribute('href','/projects/1/modules/3')
+  await expect(page.getByRole('link',{name:'订单与支付',exact:true})).toHaveAttribute('href','/projects/1/modules/2')
+  await button(page,'订单接口开发 · 订单与支付改截止日').click()
   await page.locator('.el-date-table:visible td.available').filter({has:page.getByText('3',{exact:true})}).first().click()
-  await expect(page.locator('.ranges')).toContainText('本月')
-  const marker=row.locator('.deadline-marker')
-  await expect(marker).toContainText('10/03')
-  await expect.poll(()=>marker.evaluate(el=>{
-    const box=el.getBoundingClientRect()
-    const fixed=el.closest('.schedule-work-item').querySelector('.schedule-fixed').getBoundingClientRect()
-    return box.left>=fixed.right && box.right<=el.closest('.schedule-scroll').getBoundingClientRect().right
-  })).toBe(true)
+  const marker=page.locator('.date-group').filter({hasText:'订单与支付'}).locator('time')
+  await expect(marker).toHaveText('10月3日')
+  await expect(marker).toBeInViewport()
+  await fit(page,390)
 })
