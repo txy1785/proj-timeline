@@ -15,6 +15,7 @@ const busy = ref(false)
 const revision = ref(0)
 const picker = ref<{ handleOpen: () => void; focus: () => void }>()
 const choosing = ref(false)
+const dateLabel = computed(() => props.node.planEnd ? '改截止日' : '定截止日')
 async function open() {
   if (!editable.value || props.disabled || busy.value) return
   if (props.dateAction) {
@@ -24,7 +25,6 @@ async function open() {
   picker.value?.focus()
   picker.value?.handleOpen()
 }
-defineExpose({ open })
 watch(() => props.node.id, () => { revision.value++ })
 async function update(value: string | number | null | undefined) {
   const node = props.node
@@ -59,9 +59,9 @@ async function update(value: string | number | null | undefined) {
     <el-option v-if="node.ownerId && !hasAssignableOwner(node.ownerId, members)" disabled :label="node.ownerName || '原负责人'" :value="node.ownerId" />
     <el-option v-for="person in selectableMembers(members)" :key="person.id" :label="person.name" :value="person.id" />
   </el-select>
-  <button v-else-if="dateAction && !choosing" class="change-date" :disabled="busy || disabled" :aria-label="node.name + (node.planEnd ? '改期' : '定截止日')" @click="open">
+  <button v-else-if="dateAction && !choosing" class="change-date" :disabled="busy || disabled" :aria-label="node.name + dateLabel" @click="open">
     <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4m8-4v4"/></svg>
-    {{ node.planEnd ? '改期' : '定截止日' }}
+    {{ dateLabel }}
   </button>
   <el-date-picker v-else ref="picker" :key="revision" style="width:100%;min-width:0;--el-date-editor-width:100%" class="task-plan" :model-value="node.planEnd || undefined" value-format="YYYY-MM-DD" type="date" :aria-label="node.name + '截止日'" :disabled="busy || disabled" placeholder="定日期" @visible-change="(visible:boolean) => { if (!visible) choosing=false }" @update:model-value="update" />
 </template>
