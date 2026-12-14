@@ -29,7 +29,7 @@ async function sample(page,role='USER',id=2,archived=false) {
   return {project,task,other,puts}
 }
 
-test('同日到期的两项都画逾期区间，已开工的另有实线，缩放操作可直接读懂',async({page})=>{
+test('同日到期的两项都画逾期区间，已开工的另有工期条，缩放操作可直接读懂',async({page})=>{
   const {task,other}=await sample(page)
   for (const node of [task,other]) Object.assign(node,{planStart:'2026-10-23',planEnd:'2026-10-23'})
   task.actualStart='2026-10-23'
@@ -63,6 +63,56 @@ test('同日到期的两项都画逾期区间，已开工的另有实线，缩�
   await fit(page,320)
   await button(page,'缩小时间轴').click()
   await expect(chart.locator('.zoom')).toHaveText('放大时间轴')
+})
+
+test('跨月甘特图按月分层，悬停、聚焦不遮住刻度，任务链接保留完整起止日期',async({page})=>{
+  await page.clock.install()
+  const {task,other}=await sample(page)
+  for(const node of [task,other]) Object.assign(node,{planStart:'2026-11-02',planEnd:'2026-11-02',actualStart:'2026-11-02'})
+  await page.route('**/api/context',route=>reply(route,{businessDate:'2026-12-14',timeZone:'Asia/Shanghai',unreadCount:0}))
+  await page.goto('/projects/1/timeline')
+  const chart=page.locator('.gantt')
+  await expect(chart.locator('.date-head span')).toHaveText(['计划开始','截止日'])
+  await expect(chart.locator('.month')).toHaveText(['11月','12月'])
+  const plot=chart.locator('.plot').first()
+  await expect(plot).toHaveAccessibleName(/逾期未交 42 天.*实际开始至今 2026-11-02 至 2026-12-14/)
+  await plot.hover()
+  await page.clock.fastForward(500)
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
+  await plot.focus()
+  await page.clock.fastForward(500)
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
+  await expect(chart.locator('.keys')).toBeVisible()
+  for (const width of [1440,1024,900,851,768,390,320]) {
+    await fit(page,width)
+    await expect.poll(()=>chart.evaluate(root=>{
+      const bounds=root.querySelector('.ruler').getBoundingClientRect()
+      const ticks=Array.from(root.querySelectorAll('.tick'),el=>el.getBoundingClientRect()).sort((a,b)=>a.x-b.x)
+      const interval=root.querySelector('.overdue').getBoundingClientRect()
+      const today=root.querySelector('.today-line').getBoundingClientRect()
+      return ticks.length>1 && ticks.every((tick,i)=>tick.left>=bounds.left-1 && tick.right<=bounds.right+1
+        && (i===0 || ticks[i-1].right<=tick.left+1)) && Math.abs(interval.right-today.left)<1.5
+    })).toBe(true)
+  }
+})
+
+test('手机操作有足够的触控高度，放大和无计划时也能直接改截止日',async({page})=>{
+  const {task,other}=await sample(page)
+  await fit(page,390)
+  await page.goto('/projects/1/timeline')
+  await expect(button(page,'放大时间轴')).toBeVisible()
+  const targets=page.locator('.schedule-actions button,.risks a,.zoom button,.gantt .change-date,.gantt .task-name,.gantt .task-info a,.gantt .plot')
+  async function checkTaps(){
+    await expect.poll(()=>targets.evaluateAll(links=>links.length && Math.min(...links.map(link=>link.getBoundingClientRect().height)))).toBeGreaterThanOrEqual(44)
+  }
+  await checkTaps()
+  await button(page,'放大时间轴').click()
+  await expect(button(page,'显示全部日期')).toBeVisible()
+  await checkTaps()
+  for(const node of [task,other]) Object.assign(node,{planStart:null,planEnd:null,actualStart:null,flags:{overdue:false}})
+  await page.reload()
+  await expect(page.locator('.gantt.undated .change-date')).toHaveCount(2)
+  await checkTaps()
 })
 
 test('推迟截止和逾期可同时发生，晚交不计入当前风险',async({page})=>{
