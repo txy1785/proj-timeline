@@ -5,10 +5,10 @@ import type { NodeItem, User } from '../api/types'
 import { api } from '../api/client'
 import { useAuthStore } from '../stores/auth'
 import { canManageNode, isNodeClosed } from '../utils/permissions'
-import { selectableMembers } from '../utils/member'
+import { hasAssignableOwner, selectableMembers } from '../utils/member'
 
 const props = defineProps<{ node: NodeItem; members: User[]; field: 'owner' | 'date'; disabled?: boolean }>()
-const emit = defineEmits<{ changed: [] }>()
+const emit = defineEmits<{ changed: []; busy: [value: boolean] }>()
 const auth = useAuthStore()
 const editable = computed(() => !isNodeClosed(props.node) && canManageNode(auth.user, props.members, props.node))
 const busy = ref(false)
@@ -28,6 +28,7 @@ async function update(value: string | number | null | undefined) {
     return
   }
   busy.value = true
+  emit('busy', true)
   try {
     await api('PUT', '/nodes/' + node.id, { expectedStatus: node.status, [owner ? 'ownerId' : 'planEnd']: next })
     ElMessage.success(owner ? '负责人已更新' : '截止日已更新')
@@ -36,6 +37,7 @@ async function update(value: string | number | null | undefined) {
     ElMessage.error((e as Error).message)
   } finally {
     busy.value = false
+    emit('busy', false)
     emit('changed')
   }
 }
@@ -44,6 +46,7 @@ async function update(value: string | number | null | undefined) {
 <template>
   <span v-if="!editable" class="static-plan">{{ field === 'owner' ? node.ownerName || '未分配' : node.status === 'DONE' ? (node.actualEnd ? node.actualEnd + ' 交付' : '交付日未记录') : node.planEnd || (node.status === 'CANCELLED' ? '—' : '待排期') }}</span>
   <el-select v-else-if="field === 'owner'" :key="revision" class="task-plan" :persistent="false" :model-value="node.ownerId || undefined" :aria-label="node.name + '负责人'" :disabled="busy || disabled" :clearable="node.status === 'NOT_STARTED'" placeholder="未分配" @change="update">
+    <el-option v-if="node.ownerId && !hasAssignableOwner(node.ownerId, members)" disabled :label="node.ownerName || '原负责人'" :value="node.ownerId" />
     <el-option v-for="person in selectableMembers(members)" :key="person.id" :label="person.name" :value="person.id" />
   </el-select>
   <el-date-picker v-else ref="picker" :key="revision" style="width:100%;min-width:0;--el-date-editor-width:100%" class="task-plan" :model-value="node.planEnd || undefined" value-format="YYYY-MM-DD" type="date" :aria-label="node.name + '截止日'" :disabled="busy || disabled" placeholder="定日期" @update:model-value="update" />

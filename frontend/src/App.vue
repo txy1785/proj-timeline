@@ -128,7 +128,7 @@ async function retry() { context.reset(); await resolveProject() }
 .drawer-user small { display: block; color: var(--el-text-color-secondary); }
 .drawer-logout { min-height: 44px; }
 
-@media (max-width: 600px) {
+@media (max-width: 850px) {
   .app-shell { display: block; }
   .sidebar { display: none; }
   .content { margin-left: 0; min-width: 0; }

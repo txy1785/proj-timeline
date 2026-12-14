@@ -4,20 +4,22 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import type { NodeItem, User } from '../api/types'
 import { api, ApiError } from '../api/client'
 import { useAuthStore } from '../stores/auth'
+import { hasAssignableOwner } from '../utils/member'
 import { canManageNode, isNodeClosed } from '../utils/permissions'
-import { useWorkItemDraft, workItemDraftKey } from '../composables/useWorkItemDraft'
+import { useProgressDraft, progressDraftKey } from '../composables/useWorkItemDraft'
 
 const props = defineProps<{ node: NodeItem; members?: User[]; disabled?: boolean }>()
 const emit = defineEmits<{ changed: [] }>()
 const auth = useAuthStore()
 const editable = computed(() => !isNodeClosed(props.node) && canManageNode(auth.user, props.members || [], props.node))
+const canStart = computed(() => hasAssignableOwner(props.node.ownerId, props.members ?? (auth.user ? [auth.user] : [])))
 const busy = ref(false)
 const noteOpen = ref(false)
 const editor = ref<{ focus: () => void }>()
 const text = ref('')
 const markBlocked = ref(false)
-const draft = useWorkItemDraft((v): v is string => typeof v === 'string')
-const draftKey = computed(() => workItemDraftKey(auth.user?.id || 0, props.node.projectId, props.node.id) + ':progress')
+const draft = useProgressDraft()
+const draftKey = computed(() => progressDraftKey(auth.user?.id || 0, props.node.projectId, props.node.id))
 watch(draftKey, key => {
   noteOpen.value = false
   draft.start(key, '')
@@ -86,7 +88,7 @@ async function act(action: Action) {
     </el-popover>
     <el-button v-if="node.flags.blocked" :disabled="busy || disabled" @click="act('unblock')">解除受阻</el-button>
     <el-button v-else-if="node.status === 'IN_PROGRESS'" :disabled="busy || disabled" @click="act('deliver')">确认交付</el-button>
-    <el-button v-else-if="node.ownerId" :disabled="busy || disabled" @click="act('start')">开始工作</el-button>
+    <el-button v-else-if="canStart" :disabled="busy || disabled" @click="act('start')">开始工作</el-button>
   </div>
 </template>
 

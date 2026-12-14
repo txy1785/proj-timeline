@@ -29,6 +29,8 @@ const props = withDefaults(defineProps<{
   attachments?: Attachment[]
   /** 紧凑模式：格式工具默认收起、编辑区更矮，适合一句话式的进展更新。 */
   compact?: boolean
+  /** 任务动态输入，主工具常驻，其余按需展开。 */
+  inlineProgress?: boolean
 }>(), {
   ownerType: 'TASK',
   ownerId: 0,
@@ -39,7 +41,8 @@ const props = withDefaults(defineProps<{
   ariaLabel: 'Markdown 内容',
   rows: 9,
   attachments: () => [],
-  compact: false
+  compact: false,
+  inlineProgress: false
 })
 
 const emit = defineEmits<{
@@ -545,6 +548,7 @@ watch(() => props.modelValue, value => {
   if (!sourceMode.value) setSurfaceContent(value)
 })
 
+defineExpose({ focus: () => (sourceMode.value ? sourceRef.value : surfaceRef.value)?.focus() })
 onMounted(() => setSurfaceContent(props.modelValue))
 watch(() => props.attachments, () => { if (!sourceMode.value) void hydrateImages() })
 onBeforeUnmount(() => {
@@ -556,7 +560,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="md-editor" :class="{ 'is-disabled': disabled, 'is-compact': compact }" @paste="onPaste" @dragover="onDragOver" @drop="onDrop" @click="onClick">
+  <div class="md-editor" :class="{ 'is-disabled': disabled, 'is-compact': compact, 'inline-progress': inlineProgress }" @paste="onPaste" @dragover="onDragOver" @drop="onDrop" @click="onClick">
     <div class="md-editor-bar">
       <div class="md-tools" role="toolbar" aria-label="Markdown 工具栏">
         <button v-if="compact" type="button" class="md-tool md-tool-toggle" :class="{ active: toolsOpen }" :aria-expanded="toolsOpen" title="显示/收起格式工具" @mousedown.prevent="saveSelection" @click="toolsOpen = !toolsOpen">格式</button>
@@ -575,7 +579,8 @@ onBeforeUnmount(() => {
         </template>
         <button type="button" class="md-tool md-tool-file" :disabled="disabled || !canUpload || sourceMode" :title="canUpload ? '插入附件（也可直接粘贴）' : '当前没有上传附件的权限'" aria-label="插入附件" @mousedown.prevent="saveSelection" @click="openFilePicker">附件</button>
       </div>
-      <div class="md-modes">
+      <slot name="tools" />
+      <div v-if="!inlineProgress || toolsOpen || sourceMode" class="md-modes">
         <button type="button" class="md-mode" :class="{ active: !sourceMode }" :disabled="disabled || uploading > 0" @click="switchSource(false)">编辑</button>
         <button type="button" class="md-mode" :class="{ active: sourceMode }" :disabled="disabled || uploading > 0" title="直接编辑 Markdown 源码（复杂语法）" @click="switchSource(true)">源码</button>
       </div>
@@ -617,7 +622,7 @@ onBeforeUnmount(() => {
       </span>
     </div>
 
-    <details class="context-help md-editor-help">
+    <details v-if="!inlineProgress || toolsOpen || sourceMode" class="context-help md-editor-help">
       <summary>编辑帮助</summary>
       <p>{{ compact ? '点「格式」展开排版工具，' : '选中文字可使用排版工具，' }}切到「源码」可直接编辑 Markdown。<template v-if="canUpload">粘贴或拖入截图、文件会立即上传并插入正文。</template></p>
     </details>
@@ -646,6 +651,12 @@ onBeforeUnmount(() => {
 .md-mode.active { background:#e8eef9; color:var(--blue); font-weight:600; }
 .md-mode:disabled { opacity:.45; cursor:not-allowed; }
 .md-surface { min-height:360px; max-height:52vh; overflow:auto; padding:14px 18px; outline:none; font-size:14px; line-height:1.75; color:var(--navy); overflow-wrap:anywhere; }
+.inline-progress { display:flex; flex-direction:column; border-radius:10px; }
+.inline-progress .md-editor-bar { order:1; justify-content:flex-start; border:0; padding:4px 10px; background:transparent; }
+.inline-progress .md-editor-help { order:2; margin:0 12px 8px; }
+.inline-progress .md-surface,.inline-progress .md-source-area { min-height:78px; padding:12px 14px; }
+.inline-progress .md-modes { margin-left:auto; }
+@media(max-width:650px){.inline-progress .md-tool,.inline-progress .md-mode{min-width:44px;min-height:44px}}
 .md-surface:empty::before { content:attr(data-placeholder); color:var(--muted); }
 .md-surface :deep(img) { max-width:100%; }
 .md-surface :deep(a) { cursor:pointer; }
