@@ -211,16 +211,16 @@ test('无开始日保留截止标记，未排期仍显示受阻，详情直接�
   task.planStart=null
   task.flags.blocked=true
   await page.goto('/projects/1/timeline?view=chart')
-  const line=page.locator('.date-group:has(time)').filter({hasText:task.name})
+  const line=page.locator('.agenda-task:has(.deadline)').filter({hasText:task.name})
   await expect(line).toContainText('延期 1 天')
   await expect(line).toContainText('受阻')
   await button(page,task.name+'改截止日').click()
   await day(page,'29').click()
   await expect.poll(()=>puts).toEqual([{expectedStatus:'IN_PROGRESS',planEnd:'2026-10-29'}])
-  await expect(line.locator('time')).toContainText('10月29日')
+  await expect(line.locator('.deadline')).toHaveAttribute('data-from','2026-10-29')
   task.planEnd=null
   await page.reload()
-  const waiting=page.locator('.waiting .agenda-task').filter({hasText:task.name})
+  const waiting=page.locator('.waiting.agenda-task').filter({hasText:task.name})
   await expect(waiting).toContainText('受阻')
   await expect(line).toHaveCount(0)
   await waiting.locator('.task-name').click()
