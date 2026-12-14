@@ -34,7 +34,7 @@ test('overview breaks the work due by today into delivered and overdue', async (
   await expect(page).toHaveURL('/projects/1/work-items?risk=overdue')
 })
 
-test('timeline marks overdue bars red, shows module progress and scrolls to today', async ({ page }) => {
+test('timeline keeps dated open tasks on the grid, separates delivery history and scrolls to today', async ({ page }) => {
   const state = await prepare(page, 'USER', 2)
   await realisticTimeline(page, state)
   await page.goto('/projects/1/timeline')
@@ -45,8 +45,11 @@ test('timeline marks overdue bars red, shows module progress and scrolls to toda
   await expect(page.locator('.date-bar.overdue')).toHaveCount(2)
   await expect(page.locator('.schedule-work-item').filter({ hasText: '10/19' })).toContainText('延期 1 天')
   await expect(page.locator('.schedule-work-item').filter({ hasText: '10/01' })).toContainText('延期 7 天')
-  await expect(page.locator('.schedule-group').filter({ hasText: '会员中心' })).toContainText('已交付 1/2')
-  await expect(page.locator('.schedule-group').filter({ hasText: '订单与支付' })).toContainText('延期 1')
+  await expect(page.locator('.schedule-group')).toHaveCount(0)
+  await expect(page.locator('.active-chart .schedule-work-item')).toHaveCount(3)
+  await expect(page.locator('.active-chart')).toContainText('会员积分')
+  await expect(page.locator('.active-chart')).not.toContainText('会员注册')
+  await expect(page.locator('.delivery-day summary')).toContainText('未记录交付日')
   const scrolled = await page.locator('.schedule-scroll').evaluate(element => element.scrollLeft)
   expect(scrolled).toBeGreaterThan(0)
 })

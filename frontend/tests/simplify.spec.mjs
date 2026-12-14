@@ -220,8 +220,10 @@ test('无开始日保留截止标记，未排期仍显示受阻，详情直接�
   await expect(line.locator('.deadline-marker')).toContainText('10/29')
   task.planEnd=null
   await page.reload()
-  await expect(line.locator('.schedule-fixed')).toContainText('受阻')
-  await line.locator('.schedule-node-label a').click()
+  const waiting=page.locator('.waiting-row').filter({hasText:task.name})
+  await expect(waiting).toContainText('受阻')
+  await expect(line).toHaveCount(0)
+  await waiting.locator('.name').click()
   await button(page,'调整计划').click()
   await expect(page.getByRole('dialog',{name:'编辑任务'}).getByText('计划开始日期',{exact:true})).toBeVisible()
 })
