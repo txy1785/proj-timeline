@@ -117,6 +117,7 @@ function applyQuery(query: LocationQuery) {
   if (PENDINGS.includes(String(query.pending))) filters.pending = String(query.pending)
   if (Number(query.ownerId) > 0) filters.owner = String(query.ownerId)
   if (query.moduleId) filters.module = String(query.moduleId)
+  if (query.status === 'ALL') filters.status = 'ALL'
   filtersOpen.value = advanced.value
 }
 applyQuery(route.query)
@@ -164,6 +165,7 @@ const quickInput = ref<{focus: () => void}>()
 const quickTitle = ref('')
 const quickTarget = ref('')
 const quickOwner = ref<number | undefined>()
+const ownerTouched = ref(false)
 const quickDate = ref('')
 const quickSaving = ref(false)
 const quickUnknown = ref('')
@@ -176,11 +178,11 @@ function contextTarget() {
 watch(allowedTargets, targets => { if (!targets.some(target => target.value === quickTarget.value)) quickTarget.value = contextTarget() }, { immediate: true })
 watch(() => filters.module, () => { quickTarget.value = contextTarget() })
 const defaultQuickOwner = computed(() => quickTarget.value === 'project' ? pmId.value : project.value?.modules.find(m => String(m.id) === quickTarget.value)?.ownerId)
-watch([quickTarget, defaultQuickOwner], () => { quickOwner.value = defaultQuickOwner.value }, { immediate:true })
+watch([quickTarget, defaultQuickOwner], () => { if (!ownerTouched.value) quickOwner.value = defaultQuickOwner.value }, { immediate:true })
 function postWorkItem(name: string, target: string) {
   return api<NodeItem>('POST', `/projects/${id}/nodes`, {
     name, moduleId: target === 'project' ? null : Number(target),
-    ...(quickOwner.value === defaultQuickOwner.value ? {} : {ownerId: quickOwner.value || null}),
+    ...(ownerTouched.value ? {ownerId: quickOwner.value || null} : {}),
     ...(quickDate.value ? { planEnd:quickDate.value } : {})
   })
 }
@@ -488,7 +490,7 @@ onBeforeRouteLeave(() => { saveState() })
         <el-input ref="quickInput" v-model="quickTitle" class="quick-title" maxlength="200" :disabled="quickSaving" placeholder="要做什么？输入标题，回车添加" aria-label="快速添加任务" @keydown.enter.prevent="onQuickKeydown" />
         <el-select v-if="allowedTargets.length > 1" v-model="quickTarget" :disabled="quickSaving" aria-label="新建位置"><el-option v-for="target in allowedTargets" :key="target.value" :label="target.label" :value="target.value" /></el-select>
         <span v-else class="location">{{ allowedTargets[0]?.label }}</span>
-        <el-select v-model="quickOwner" :disabled="quickSaving" clearable placeholder="未分配" aria-label="新任务负责人"><el-option v-for="person in selectableMembers" :key="person.id" :value="person.id" :label="person.name" /></el-select>
+        <el-select v-model="quickOwner" :disabled="quickSaving" clearable placeholder="未分配" aria-label="新任务负责人" @change="ownerTouched=true"><el-option v-for="person in selectableMembers" :key="person.id" :value="person.id" :label="person.name" /></el-select>
         <el-date-picker v-model="quickDate" style="width:100%;min-width:0;--el-date-editor-width:100%" :disabled="quickSaving" aria-label="新任务截止日" placeholder="定日期" type="date" value-format="YYYY-MM-DD" />
         <el-button class="add-task" type="primary" :loading="quickSaving" :disabled="!quickTitle.trim() || !!quickUnknown" @click="quickCreate">添加任务</el-button>
       </div>

@@ -78,6 +78,12 @@ function bar(node:NodeItem){
   const end=node.planEnd>bounds.value.end?bounds.value.end:node.planEnd
   return{left:left(start)+'px',width:(daysBetween(start,end)+1)*dayWidth.value+'px'}
 }
+// 仅有截止日时定位到当日中心，标签可让开边界，不虚构持续时间。
+function marker(end:string){
+  const day=left(end)+dayWidth.value/2
+  const x=Math.max(0,Math.min(day-50,plotWidth.value-100))
+  return{left:x+'px','--day-position':(day-x)+'px'}
+}
 function scheduleText(node:NodeItem){
   if(!node.planEnd&&node.status==='DONE')return '原计划未记录'+(node.actualEnd?' · 实际交付 '+node.actualEnd:'')
   if(!node.planEnd&&node.status==='CANCELLED')return '计划未记录'
@@ -86,7 +92,7 @@ function scheduleText(node:NodeItem){
   return node.planStart+'—'+node.planEnd+' · 在当前范围之外'
 }
 function overdueLabel(node:NodeItem){return businessDate.value&&node.planEnd?'延期 '+daysBetween(node.planEnd,businessDate.value)+' 天':'延期'}
-function hint(node:NodeItem){return node.name+' · '+(node.ownerName||'未分配')+' · '+node.planStart+' 至 '+node.planEnd+' · '+NODE_STATUS_LABELS[node.status]+(hasWorkItemRisk(node, 'overdue')?' · 已延期':'')+(hasWorkItemRisk(node, 'blocked')?' · 受阻':'')}
+function hint(node:NodeItem){return node.name+' · '+(node.ownerName||'未分配')+' · '+(node.planStart?node.planStart+' 至 ':'截止 ')+node.planEnd+' · '+NODE_STATUS_LABELS[node.status]+(hasWorkItemRisk(node, 'overdue')?' · 已延期':'')+(hasWorkItemRisk(node, 'blocked')?' · 受阻':'')}
 async function locateToday(){
   if(!businessDate.value)return
   range.value='FOUR'
@@ -117,7 +123,36 @@ async function saved(node?:NodeItem,options?:{continue?:boolean}){await refresh(
           <div class="schedule-line schedule-goals" :style="{height:Math.max(70,visibleGoals.length*34+18)+'px'}"><div class="schedule-fixed"><strong>项目阶段目标</strong><small>{{bounds.start}} 至 {{bounds.end}}</small></div><div class="schedule-track"><div v-if="todayVisible" class="today-line" :style="{left:left(businessDate)+'px'}"><span>今天 {{shortDate(businessDate)}}</span></div><div v-for="(goal,index) in visibleGoals" :key="goal.id" class="goal-marker" :style="{left:left(goal.targetDate)+'px',top:(index*34+22)+'px'}"><span class="goal-symbol" aria-hidden="true">◆</span><el-tooltip :content="goal.targetDate+' · '+goal.name+(goal.progress!=null?' · 达成'+goal.progress+'%':'')"><span class="goal-caption" :class="{before:left(goal.targetDate)>plotWidth-240}">{{goal.name}} · {{shortDate(goal.targetDate)}}<template v-if="goal.progress!=null"> · {{goal.progress}}%</template></span></el-tooltip></div><span v-if="!visibleGoals.length" class="outside-range">此范围内没有阶段目标</span></div></div>
           <template v-for="group in groups" :key="group.id">
             <div class="schedule-group"><div class="schedule-fixed"><RouterLink v-if="group.id" :to="'/projects/'+id+'/modules/'+group.id">{{group.name}}</RouterLink><strong v-else>{{group.name}}</strong><small class="group-progress"><template v-if="group.nodes.length">已交付 {{workItemCounts(group.nodes).done}}/{{workItemCounts(group.nodes).total}}</template><template v-else>尚未拆分</template><b v-if="groupBehind(group.nodes)" class="danger"> · 延期 {{groupBehind(group.nodes)}}</b></small></div></div>
-            <div v-for="node in group.nodes" :key="node.id" class="schedule-line schedule-work-item"><div class="schedule-fixed schedule-node-label"><RouterLink :to="'/nodes/'+node.id">{{node.name}}<small>{{node.ownerName||'未分配'}} · {{ NODE_STATUS_LABELS[node.status] }}</small><small v-if="node.deliverableTotal">资料 {{node.deliverableProvided||0}}/{{node.deliverableTotal}}</small></RouterLink><TaskPlan :ref="el=>{ if(el) dates.set(node.id,el as InstanceType<typeof TaskPlan>); else dates.delete(node.id) }" :node="node" :members="members" field="date" @changed="refresh" /></div><div class="schedule-track"><div v-if="todayVisible" class="today-line" :style="{left:left(businessDate)+'px'}"/><el-tooltip v-if="bar(node)" :content="hint(node)" placement="top"><button class="date-bar" :class="[node.status.toLowerCase().replaceAll('_','-'),{overdue:hasWorkItemRisk(node,'overdue')}]" :style="bar(node)" :aria-label="hint(node)" @click="editDate(node)"><span>{{shortDate(node.planStart)}}—{{shortDate(node.planEnd)}}</span><span v-if="hasWorkItemRisk(node, 'overdue')" class="bar-risk">{{overdueLabel(node)}}</span><span v-if="hasWorkItemRisk(node, 'near')" class="bar-risk">临近</span><span v-if="hasWorkItemRisk(node, 'blocked')" class="bar-risk">受阻</span></button></el-tooltip><RouterLink v-else class="outside-range" :to="'/nodes/'+node.id">{{scheduleText(node)}}</RouterLink></div></div>
+            <div v-for="node in group.nodes" :key="node.id" class="schedule-line schedule-work-item">
+              <div class="schedule-fixed schedule-node-label">
+                <RouterLink :to="'/nodes/'+node.id">
+                  {{ node.name }}
+                  <small>{{ node.ownerName || '未分配' }} · {{ NODE_STATUS_LABELS[node.status] }}</small>
+                  <small v-if="hasWorkItemRisk(node,'overdue') || hasWorkItemRisk(node,'near') || hasWorkItemRisk(node,'blocked')" class="risk-labels">
+                    <span v-if="hasWorkItemRisk(node,'overdue')" class="danger">已延期</span>
+                    <span v-if="hasWorkItemRisk(node,'near')" class="warning">临近</span>
+                    <span v-if="hasWorkItemRisk(node,'blocked')" class="purple">受阻</span>
+                  </small>
+                  <small v-if="node.deliverableTotal">资料 {{node.deliverableProvided||0}}/{{node.deliverableTotal}}</small>
+                </RouterLink>
+                <TaskPlan :ref="el=>{ if(el) dates.set(node.id,el as InstanceType<typeof TaskPlan>); else dates.delete(node.id) }" :node="node" :members="members" field="date" @changed="refresh" />
+              </div>
+              <div class="schedule-track">
+                <div v-if="todayVisible" class="today-line" :style="{left:left(businessDate)+'px'}"/>
+                <el-tooltip v-if="bar(node)" :content="hint(node)" placement="top">
+                  <button class="date-bar" :class="[node.status.toLowerCase().replaceAll('_','-'),{overdue:hasWorkItemRisk(node,'overdue')}]" :style="bar(node)" :aria-label="hint(node)" @click="editDate(node)">
+                    <span>{{shortDate(node.planStart)}}—{{shortDate(node.planEnd)}}</span>
+                    <span v-if="hasWorkItemRisk(node, 'overdue')" class="bar-risk">{{overdueLabel(node)}}</span>
+                    <span v-if="hasWorkItemRisk(node, 'near')" class="bar-risk">临近</span>
+                    <span v-if="hasWorkItemRisk(node, 'blocked')" class="bar-risk">受阻</span>
+                  </button>
+                </el-tooltip>
+                <button v-else-if="node.planEnd && !node.planStart && node.planEnd>=bounds.start && node.planEnd<=bounds.end" class="deadline-marker" :class="{overdue:hasWorkItemRisk(node,'overdue')}" :style="marker(node.planEnd)" :aria-label="hint(node)" @click="editDate(node)">
+                  截止 {{ shortDate(node.planEnd) }}
+                </button>
+                <button v-else class="outside-range" @click="editDate(node)">{{scheduleText(node)}}</button>
+              </div>
+            </div>
             <div v-if="!group.nodes.length" class="schedule-line"><div class="schedule-fixed muted">尚无工作项</div><div class="schedule-track"><span class="outside-range">在该功能模块中建立首项交付</span></div></div>
           </template>
         </div>
@@ -147,6 +182,12 @@ async function saved(node?:NodeItem,options?:{continue?:boolean}){await refresh(
 .bar-risk{font-size:11px;background:rgba(255,255,255,.95);color:#8c3d57;padding:1px 4px;border-radius:3px}
 .today-line{position:absolute;top:0;bottom:0;border-left:1px dashed var(--blue);pointer-events:none;z-index:1}.today-line>span{position:absolute;top:0;left:0;transform:translateX(-50%);background:var(--blue);color:#fff;font-size:11px;padding:1px 6px;border-radius:12px;white-space:nowrap}
 .goal-marker{position:absolute;z-index:2;color:var(--blue);font-size:12px}.goal-symbol{position:absolute;left:-5px;top:0}.goal-caption{margin-left:10px;white-space:nowrap;display:block;max-width:235px;overflow:hidden;text-overflow:ellipsis}.goal-caption.before{margin-left:0;transform:translateX(calc(-100% - 10px))}
+.risk-labels span+span{margin-left:5px}
+.deadline-marker{position:absolute;top:12px;height:44px;width:100px;border:0;cursor:pointer;font-size:12px;background:transparent;color:var(--blue);font-weight:600}
+.deadline-marker::before{content:"";position:absolute;top:0;left:var(--day-position);width:8px;height:8px;background:currentColor;transform:translateX(-50%) rotate(45deg)}
+.deadline-marker.overdue{color:var(--danger)}
+.deadline-marker:hover,button.outside-range:hover{text-decoration:underline}
+button.outside-range{border:0;background:transparent;cursor:pointer;padding:0;min-height:44px;top:12px}
 .outside-range{position:absolute;left:14px;top:24px;font-size:12px;color:var(--muted)}
 .schedule-legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px}.schedule-legend>span{display:flex;gap:5px;align-items:center}.schedule-legend i{height:10px;width:10px;display:inline-block;border-radius:50%;background:#b5bfce}.schedule-legend .in-progress{background:var(--blue)}.schedule-legend .done{background:#218262}
 

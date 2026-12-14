@@ -174,3 +174,63 @@ test('我的任务与清单共享进展草稿，返回个人页保留筛选', as
   await expect(search).toHaveValue('订单')
   await expect(button(mine,'写进展')).toBeVisible()
 })
+
+test('指定或清空负责人后选模块，均保留手动选择',async({page})=>{
+  await setup(page)
+  const posts=[]
+  await page.route('**/api/projects/1/nodes',route=>{
+    posts.push(route.request().postDataJSON())
+    return reply(route,{id:210+posts.length,...posts.at(-1)})
+  })
+  await page.goto('/projects/1/work-items')
+  const quick=page.locator('.quick-create')
+  const target=quick.locator('.el-select').first(), owner=quick.locator('.el-select').last()
+  const title=quick.locator('.quick-title input')
+  await owner.click()
+  await page.getByRole('option',{name:'钱工'}).click()
+  await target.click()
+  await page.getByRole('option',{name:'订单与支付'}).click()
+  await expect(owner).toContainText('钱工')
+  await title.fill('退款验收')
+  await title.press('Enter')
+  await expect(title).toHaveValue('')
+  await owner.hover()
+  await owner.locator('.el-select__clear').click()
+  await target.click()
+  await page.getByRole('option',{name:'项目任务'}).click()
+  await expect(owner).toContainText('未分配')
+  await title.fill('差异核对')
+  await title.press('Enter')
+  await expect.poll(()=>posts).toEqual([{name:'退款验收',ownerId:6,moduleId:2},{name:'差异核对',ownerId:null,moduleId:null}])
+})
+
+test('无开始日保留截止标记，未排期仍显示受阻，详情直接调整计划',async({page})=>{
+  const {task,puts}=await setup(page)
+  task.planStart=null
+  task.flags.blocked=true
+  await page.goto('/projects/1/timeline')
+  const line=page.locator('.schedule-work-item').filter({hasText:task.name})
+  await expect(line.locator('.schedule-fixed')).toContainText('已延期')
+  await expect(line.locator('.schedule-fixed')).toContainText('受阻')
+  await line.locator('.deadline-marker').click()
+  await day(page,'29').click()
+  await expect.poll(()=>puts).toEqual([{expectedStatus:'IN_PROGRESS',planEnd:'2026-10-29'}])
+  await expect(line.locator('.deadline-marker')).toContainText('10/29')
+  task.planEnd=null
+  await page.reload()
+  await expect(line.locator('.schedule-fixed')).toContainText('受阻')
+  await line.locator('.schedule-node-label a').click()
+  await button(page,'调整计划').click()
+  await expect(page.getByRole('dialog',{name:'编辑任务'}).getByText('计划开始日期',{exact:true})).toBeVisible()
+})
+
+test('模块页项目任务全交付时直达全部未取消项目任务',async({page})=>{
+  const state=await prepare(page,'USER',2)
+  const project=state.project()
+  project.projectWorkItems[0].status='DONE'
+  await page.route('**/api/projects/1/timeline',route=>reply(route,project))
+  await page.goto('/projects/1/modules')
+  await page.getByRole('link',{name:/查看项目任务/}).click()
+  await expect(page.locator('.task-title')).toHaveText(['原功能工作项'])
+  await expect(page.locator('.task-content')).toContainText('已交付')
+})

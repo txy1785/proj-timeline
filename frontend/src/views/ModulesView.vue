@@ -35,7 +35,7 @@ const projectLevelCount = computed(() => workItemCounts(project.value?.projectWo
       </div>
       <section v-if="project.projectWorkItems.length" class="surface project-level">
         <div><h2>项目级工作项</h2></div>
-        <RouterLink :to="`/projects/${projectId}/work-items?moduleId=project`">{{ projectLevelCount.done }}/{{ projectLevelCount.total }} 已交付 · 查看工作项 →</RouterLink>
+        <RouterLink :to="`/projects/${projectId}/work-items?moduleId=project&status=ALL`">{{ projectLevelCount.done }}/{{ projectLevelCount.total }} 已交付 · 查看项目任务 →</RouterLink>
       </section>
       <ModuleFormDialog v-model="moduleDialog" :project-id="projectId" :members="members" :default-owner-id="pmId" @saved="refresh" />
     </template>
