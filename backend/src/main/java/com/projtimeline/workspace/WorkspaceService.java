@@ -4,6 +4,7 @@ import com.projtimeline.common.BusinessCalendar;
 import com.projtimeline.common.BusinessException;
 import com.projtimeline.common.PageResponse;
 import com.projtimeline.data.DataAccess;
+import com.projtimeline.data.NodeProgressSql;
 import com.projtimeline.data.TaskSourceSql;
 import com.projtimeline.project.ProjectService;
 import com.projtimeline.security.CurrentUser;
@@ -157,7 +158,10 @@ public class WorkspaceService {
         String where=base+scopeCondition(scope,open,done);
         if(status!=null){where+=" AND n.status=:status";params.put("status",status);}
         long total=db.count("SELECT COUNT(*) "+NODE_FROM+where,params);
-        List<Map<String,Object>> rows=db.list(NODE_COLUMNS+NODE_FROM+where+" ORDER BY CASE WHEN "+overdueCondition+" THEN 0 WHEN n.status='DONE' THEN 2 ELSE 1 END,n.plan_end,n.id LIMIT :offset,:size",params);
+        List<Map<String,Object>> rows=db.list(NODE_COLUMNS + ", " + NodeProgressSql.COLUMNS + NODE_FROM + NodeProgressSql.LATEST + where
+                + " ORDER BY CASE WHEN " + overdueCondition + " OR (" + open + " AND n.blocked=1) THEN 0 "
+                + "WHEN n.status='DONE' THEN 3 WHEN n.plan_end IS NULL THEN 2 ELSE 1 END,"
+                + "CASE WHEN n.plan_end IS NULL THEN 1 ELSE 0 END,n.plan_end,n.id LIMIT :offset,:size",params);
         rows.forEach(projects::decorateNode);
         return new WorkspaceDeliveryPage(rows,total,page,size,today,clock.getZone().getId(),counts);
     }

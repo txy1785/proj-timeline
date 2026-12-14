@@ -23,7 +23,7 @@ async function setup(page, onCreate = () => null) {
     return route.fulfill(ok({}))
   })
   await page.goto(WORK_ITEMS_URL)
-  await expect(page.getByRole('heading', { name: '工作项', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '商城系统开发', exact: true })).toBeVisible()
   return { state, posts, puts }
 }
 
@@ -76,10 +76,10 @@ test('批量改日期：未触碰的字段保持原值，按行校验结果日�
 
 test('快速新建：刷新后仍保留手动选择的位置，连续两次创建到同一模块', async ({ page }) => {
   const { posts } = await setup(page)
-  const target = page.locator('.quick-create .el-select')
+  const target = page.locator('.quick-create .el-select').first()
   await target.click()
   await page.getByRole('option', { name: '订单与支付' }).click()
-  const title = page.getByRole('textbox', { name: '快速新建工作项' })
+  const title = page.getByRole('textbox', { name: '快速添加任务' })
   for (const name of ['退款接口', '对账接口']) {
     const reloaded = page.waitForResponse(response => response.url().endsWith('/api/projects/1/timeline'))
     await title.fill(name)
@@ -91,9 +91,10 @@ test('快速新建：刷新后仍保留手动选择的位置，连续两次创�
   }
   expect(posts).toEqual([{ name: '退款接口', moduleId: 2 }, { name: '对账接口', moduleId: 2 }])
 
+  await page.getByRole('button', { name: '筛选', exact: true }).click()
   await page.locator('.filters-panel .el-select').first().click()
-  await page.getByRole('option', { name: '项目级工作项' }).click()
-  await expect(target).toContainText('项目级工作项')
+  await page.getByRole('option', { name: '项目任务' }).click()
+  await expect(target).toContainText('项目任务')
 })
 
 test('批量新建：超时与业务码错误标为结果未知且不重试，HTTP 4xx 可重试', async ({ page }) => {
@@ -103,8 +104,9 @@ test('批量新建：超时与业务码错误标为结果未知且不重试，HT
     if (body.name === '冲突项' && attempt === 1) return { status: 409, json: { code: 4090, msg: '名称重复', data: null } }
     return null
   })
-  await page.getByRole('button', { name: '批量录入', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: '批量录入工作项' })
+  await page.getByRole('button', { name: '更多操作', exact: true }).click()
+  await page.getByRole('menuitem', { name: '批量录入', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '批量录入任务' })
   await dialog.getByRole('textbox', { name: '批量标题' }).fill('成功项\n超时项\n冲突项\n业务码项')
   await dialog.getByRole('button', { name: '开始录入' }).click()
 
@@ -126,7 +128,7 @@ test('批量新建：超时与业务码错误标为结果未知且不重试，HT
 
 test('快速新建结果未知：保留输入，确认前 Enter 不再提交', async ({ page }) => {
   const { posts } = await setup(page, (body, attempt) => (body.name === '回归项' && attempt === 1 ? 'abort' : null))
-  const title = page.getByRole('textbox', { name: '快速新建工作项' })
+  const title = page.getByRole('textbox', { name: '快速添加任务' })
   await title.fill('回归项')
   await title.press('Enter')
   const warning = page.locator('.quick-unknown')
@@ -151,7 +153,8 @@ test('批量选择只作用于可见行：筛选或折叠后自动清除不可�
   await selectRow(page, '原功能工作项')
   await expect(page.getByText('已选 2 项')).toBeVisible()
 
-  await page.getByRole('textbox', { name: '搜索工作项' }).fill('订单')
+  await page.getByRole('button', { name: '筛选', exact: true }).click()
+  await page.getByRole('textbox', { name: '搜索任务' }).fill('订单')
   await expect(row(page, '原功能工作项')).toHaveCount(0)
   await expect(page.getByText('已选 1 项')).toBeVisible()
   await bulkButton(page, '负责人').click()
@@ -159,11 +162,12 @@ test('批量选择只作用于可见行：筛选或折叠后自动清除不可�
   await expect(dialog.locator('.batch-preview li')).toHaveText([/订单接口开发/])
   await dialog.getByRole('button', { name: '关闭', exact: true }).click()
 
-  await page.getByRole('textbox', { name: '搜索工作项' }).fill('')
+  await page.getByRole('textbox', { name: '搜索任务' }).fill('')
   await expect(row(page, '原功能工作项')).toBeVisible()
   await expect(page.getByText('已选 1 项')).toBeVisible()
   await expect(row(page, '原功能工作项').locator('.el-checkbox')).not.toHaveClass(/is-checked/)
 
+  await page.getByRole('button', { name: '按模块', exact: true }).click()
   await page.locator('tbody').filter({ hasText: '订单与支付' }).locator('.group-toggle').click()
   await expect(row(page, '订单接口开发')).toHaveCount(0)
   await expect(page.locator('.bulk-bar')).toHaveCount(0)

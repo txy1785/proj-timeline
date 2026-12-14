@@ -5,6 +5,7 @@ import com.projtimeline.common.BusinessCalendar;
 import com.projtimeline.common.PageResponse;
 import com.projtimeline.common.ProgressRules;
 import com.projtimeline.data.DataAccess;
+import com.projtimeline.data.NodeProgressSql;
 import com.projtimeline.security.CurrentUser;
 import com.projtimeline.security.PermissionService;
 import org.springframework.stereotype.Service;
@@ -101,9 +102,12 @@ public class ProjectService {
                        (SELECT COUNT(*) FROM tasks t WHERE t.node_id=n.id) total_tasks,
                        (SELECT COUNT(*) FROM tasks t WHERE t.node_id=n.id AND t.status='DONE') done_tasks,
                        (SELECT COUNT(*) FROM node_deliverables d WHERE d.node_id=n.id) deliverable_total,
-                       (SELECT COUNT(*) FROM node_deliverables d WHERE d.node_id=n.id AND d.status='PROVIDED') deliverable_provided
+                       (SELECT COUNT(*) FROM node_deliverables d WHERE d.node_id=n.id AND d.status='PROVIDED') deliverable_provided,
+                """ + NodeProgressSql.COLUMNS + """
                 FROM nodes n LEFT JOIN modules m ON m.id=n.module_id AND m.project_id=n.project_id
-                LEFT JOIN users u ON u.id=n.owner_id WHERE n.project_id=:project ORDER BY n.plan_start,n.sort_order,n.id
+                LEFT JOIN users u ON u.id=n.owner_id
+                """ + NodeProgressSql.LATEST + """
+                WHERE n.project_id=:project ORDER BY n.plan_start,n.sort_order,n.id
                 """, Map.of("project", projectId));
         nodes.forEach(this::decorateNode);
         for (Map<String, Object> module : modules) {

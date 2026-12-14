@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api, ApiError } from '../api/client'
+import { formatDateTime } from '../utils/format'
 import type { Report } from '../api/types'
 import { useProjectContext } from '../composables/useProjectContext'
 import { dateValue, weekStart } from '../utils/date'
@@ -154,6 +155,14 @@ async function publish() {
       <el-alert v-else-if="report.status === 'DRAFT'" title="草稿随当前项目数据实时变化；发布后保留本次快照。" type="info" :closable="false" class="section-gap" />
       <div class="report-grid">
         <section class="surface report-section"><h2>本周交付 <span>{{ content.completedNodes?.length || 0 }}</span></h2><div v-if="!content.completedNodes?.length" class="empty">本周暂无已交付功能。</div><el-table v-else :data="content.completedNodes" @row-click="openNode"><el-table-column prop="name" label="工作项" min-width="180"><template #default="scope"><el-button link type="primary" @click.stop="openNode(scope.row)">{{ scope.row.name }}</el-button></template></el-table-column><el-table-column prop="actualEnd" label="完成日期" width="130" /></el-table></section>
+        <section v-if="content.progressNotes?.length" class="surface report-section">
+          <h2>本周进展 <span>{{ content.progressNotes.length }}</span></h2>
+          <article v-for="item in content.progressNotes" :key="item.id" class="report-node">
+            <button @click="router.push('/nodes/'+item.id+'?tab=records')">{{ item.name }}</button>
+            <small class="muted">{{ item.latestNoteBy }} · {{ formatDateTime(item.latestNoteAt) }}</small>
+            <p>{{ item.latestNote }}</p>
+          </article>
+        </section>
         <section class="surface report-section"><h2>延期与受阻 <span>{{ content.exceptionNodes?.length || 0 }}</span></h2><div v-if="!content.exceptionNodes?.length" class="empty">当前没有延期或受阻记录。</div><article v-for="row in content.exceptionNodes" :key="String(row.id)" class="report-node"><button @click="openNode(row)">{{ row.name }}</button><span class="muted">计划完成 {{ row.planEnd || '待排期' }}</span><p v-if="row.overdueReason">延期说明：{{ row.overdueReason }}</p><p v-if="row.blockedReason">受阻原因：{{ row.blockedReason }}</p><p v-if="!row.overdueReason && !row.blockedReason" class="muted">尚未记录具体原因，可进入工作项查看。</p></article></section>
         <section class="surface report-section"><h2>下周到期 <span>{{ content.nextWeekDueNodes?.length || 0 }}</span></h2><div v-if="!content.nextWeekDueNodes?.length" class="empty">下周暂无到期工作项。</div><el-table v-else :data="content.nextWeekDueNodes" @row-click="openNode"><el-table-column prop="name" label="工作项" min-width="180"><template #default="scope"><el-button link type="primary" @click.stop="openNode(scope.row)">{{ scope.row.name }}</el-button></template></el-table-column><el-table-column prop="planEnd" label="计划完成" width="130" /></el-table></section>
         <section class="surface report-section"><h2>风险与说明</h2><el-input v-model="note" type="textarea" :rows="5" :readonly="!canWrite || busy" placeholder="补充本周风险、需要协调的事项和下一步" /><el-alert v-if="mutationError" :title="mutationError" type="error" :closable="false" class="note-error" /><template v-if="recoveredDraft"><h3>未保存的说明已保留</h3><p class="muted">该周报已由他人发布。以下文字未写入快照，可以复制后另行处理。</p><el-input :model-value="recoveredDraft" type="textarea" :rows="4" readonly /></template><div v-if="canWrite" class="form-actions"><span v-if="dirty" class="muted">有尚未保存的修改</span><el-button :loading="busy" @click="save">保存说明</el-button><el-button type="primary" :loading="busy" @click="publish">发布周报</el-button></div><p v-else class="muted">{{ report.status === 'PUBLISHED' ? '已发布内容保留发布时快照。' : '仅项目经理和管理员可维护草稿，其他成员只读。' }}</p></section>
@@ -164,6 +173,7 @@ async function publish() {
 </template>
 
 <style scoped>
-.page-actions>.el-select{width:200px}.section-gap{margin-bottom:20px}.report-grid{display:grid;gap:20px}.report-section h2{margin:0 0 18px}.report-section h2 span{font-weight:400;font-size:15px;color:var(--muted);margin-left:8px}.report-node{display:grid;grid-template-columns:1fr auto;gap:8px 20px;padding:16px 0;border-top:1px solid var(--line)}.report-node button{border:0;background:none;color:var(--blue);font:inherit;font-weight:600;text-align:left;padding:0;cursor:pointer}.report-node p{grid-column:1/-1;line-height:1.6;margin:0;white-space:pre-wrap}.hours-grid{display:flex;gap:50px}.hours-grid>div{display:grid;gap:8px}.hours-grid strong{font-size:22px}.hours-grid span{color:var(--muted)}.note-error{margin-top:14px}.form-actions{align-items:center;flex-wrap:wrap}.empty{padding:30px 15px}
+.page-actions>.el-select{width:200px}.section-gap{margin-bottom:20px}.report-grid{display:grid;gap:20px}.report-section h2{margin:0 0 18px}.report-section h2 span{font-weight:400;font-size:15px;color:var(--muted);margin-left:8px}.report-node{overflow-wrap:anywhere;display:grid;grid-template-columns:1fr auto;gap:8px 20px;padding:16px 0;border-top:1px solid var(--line)}.report-node button{border:0;background:none;color:var(--blue);font:inherit;font-weight:600;text-align:left;padding:0;cursor:pointer}.report-node p{grid-column:1/-1;line-height:1.6;margin:0;white-space:pre-wrap}.hours-grid{display:flex;gap:50px}.hours-grid>div{display:grid;gap:8px}.hours-grid strong{font-size:22px}.hours-grid span{color:var(--muted)}.note-error{margin-top:14px}.form-actions{align-items:center;flex-wrap:wrap}.empty{padding:30px 15px}
 @media(max-width:600px){.report-node{grid-template-columns:1fr}.page-actions>.el-select{width:100%}}
+@media(max-width:600px){.report-node{grid-template-columns:minmax(0,1fr)}}
 </style>

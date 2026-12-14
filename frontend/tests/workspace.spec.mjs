@@ -42,7 +42,7 @@ async function prepareWorkspace(page) {
 test('my work defaults to owned deliveries and requires explicit confirmation before delivery',async ({page})=>{
   const state=await prepareWorkspace(page)
   await page.goto('/work')
-  await expect(page.getByRole('tab',{name:'我的工作项',exact:true})).toHaveAttribute('aria-selected','true')
+  await expect(page.getByRole('tab',{name:'我的任务',exact:true})).toHaveAttribute('aria-selected','true')
   await expect(page.getByRole('link',{name:'文件上传 COS',exact:true})).toBeVisible()
   expect(state.requests.some(req=>req.path==='/api/workspace/tasks')).toBe(false)
   await page.locator('.personal-delivery-row').getByRole('button',{name:'确认交付',exact:true}).click()
@@ -53,7 +53,7 @@ test('my work defaults to owned deliveries and requires explicit confirmation be
   expect(state.deliveries[0].status).toBe('IN_PROGRESS')
   await page.locator('.personal-delivery-row').getByRole('button',{name:'确认交付',exact:true}).click()
   await confirm.getByRole('button',{name:'确认交付',exact:true}).click()
-  await expect(page.getByRole('heading',{name:'当前没有你负责的待交付工作项',exact:true})).toBeVisible()
+  await expect(page.getByRole('heading',{name:'当前没有你负责的待交付任务',exact:true})).toBeVisible()
   expect(state.requests.find(req=>req.path==='/api/nodes/201/status').body).toEqual({status:'DONE',expectedStatus:'IN_PROGRESS'})
   await expect(confirm).toBeHidden()
   await page.locator('.el-radio-button').filter({has:page.getByRole('radio',{name:'已交付',exact:true})}).click()

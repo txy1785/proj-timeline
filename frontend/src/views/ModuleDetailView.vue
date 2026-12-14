@@ -65,7 +65,7 @@ async function removeModule() {
             <p class="work-item-type">{{ WORK_ITEM_TYPE_LABELS[item.type] }}</p>
             <dl class="work-item-meta">
               <div><dt>负责人</dt><dd>{{ item.ownerName || '未分配' }}</dd></div>
-              <div><dt>计划</dt><dd>{{ item.planEnd ? `${item.planStart || '开始未定'} ~ ${item.planEnd}` : '待排期' }}</dd></div>
+              <div><dt>计划</dt><dd>{{ item.planEnd ? `${item.planStart || '开始未定'} ~ ${item.planEnd}` : item.status === 'DONE' || item.status === 'CANCELLED' ? '未记录' : '待排期' }}</dd></div>
               <div><dt>交付资料</dt><dd>{{ item.deliverableTotal ? `${item.deliverableProvided || 0}/${item.deliverableTotal} 已提供` : '未设交付要求' }}</dd></div>
             </dl>
           </section>

@@ -8,7 +8,7 @@ import { isProjectManager, isWorkItemManager } from '../utils/permissions'
 import { NODE_STATUS_LABELS } from '../utils/workItem'
 import { useAuthStore } from '../stores/auth'
 
-type CorrectionMode = 'reopen' | 'dates' | 'move'
+type CorrectionMode = 'delivery' | 'reopen' | 'dates' | 'move'
 // 时间线接口返回的模块不带 projectId
 type CorrectionModule = Omit<ModuleItem, 'projectId'> & { projectId?: number | null }
 
@@ -24,7 +24,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: boolean]; saved: [node: 
 
 const REASON_MAX = 500
 const PROJECT_TARGET = 'project'
-const titles: Record<CorrectionMode, string> = { reopen: '重新打开工作项', dates: '修正实际日期', move: '移动工作项' }
+const titles: Record<CorrectionMode, string> = { delivery: '补记交付', reopen: '重新打开任务', dates: '修正实际日期', move: '移动工作项' }
 
 const auth = useAuthStore()
 const form = reactive({ reason: '', actualStart: '' as string | null, actualEnd: '' as string | null, target: '' })
@@ -50,13 +50,17 @@ const moveTargets = computed(() => {
   return options
 })
 
+const delivery = computed(() => props.mode === 'delivery')
+const withDates = computed(() => delivery.value || props.mode === 'dates')
+const needsEnd = computed(() => delivery.value || props.node.status === 'DONE')
 const denial = computed(() => {
   if (props.node.projectStatus !== 'ACTIVE') return '项目未处于进行中，不能修正工作项'
   if (props.mode === 'move') return moveDenial()
   if (!isPm.value) return '只有项目经理可以执行此操作'
   if (props.mode === 'reopen' && props.node.status !== 'DONE') return '只有已完成的工作项可以重新打开'
   if (props.mode === 'dates' && !['DONE', 'IN_PROGRESS'].includes(props.node.status)) return '只有进行中或已完成的工作项可以修正实际日期'
-  if (props.mode === 'dates' && !props.businessDate) return '业务日期尚未加载，暂时无法修正实际日期，请刷新页面后重试'
+  if (delivery.value && !['NOT_STARTED','IN_PROGRESS'].includes(props.node.status)) return '仅未开始或进行中的任务可补记交付'
+  if (withDates.value && !props.businessDate) return '业务日期尚未加载，暂时无法修正实际日期，请刷新页面后重试'
   return ''
 })
 
@@ -71,7 +75,7 @@ const targetLabel = computed(() => moveTargets.value.find(option => option.value
 
 const dirty = computed(() => {
   if (form.reason.trim() || form.target) return true
-  if (props.mode !== 'dates') return false
+  if (!withDates.value) return false
   return (form.actualStart || '') !== (props.node.actualStart ?? '') || (form.actualEnd || '') !== initialActualEnd()
 })
 
@@ -107,7 +111,7 @@ function refreshLatest() {
 function validate(): boolean {
   errors.reason = validateReason()
   errors.target = props.mode === 'move' ? validateTarget() : ''
-  Object.assign(errors, props.mode === 'dates' ? validateDates() : { actualStart: '', actualEnd: '' })
+  Object.assign(errors, withDates.value ? validateDates() : { actualStart: '', actualEnd: '' })
   return !errors.reason && !errors.target && !errors.actualStart && !errors.actualEnd
 }
 
@@ -124,10 +128,10 @@ function validateTarget(): string {
 
 function validateDates() {
   const start = form.actualStart || ''
-  const end = props.node.status === 'DONE' ? form.actualEnd || '' : ''
+  const end = needsEnd.value ? form.actualEnd || '' : ''
   const result = { actualStart: '', actualEnd: '' }
-  if (props.node.status === 'IN_PROGRESS' && !start) result.actualStart = '进行中的工作项必须填写实际开始日期'
-  if (props.node.status === 'DONE' && !end) result.actualEnd = '已完成的工作项必须填写实际完成日期'
+  if (!needsEnd.value && !start) result.actualStart = '进行中的工作项必须填写实际开始日期'
+  if (needsEnd.value && !end) result.actualEnd = '已完成的工作项必须填写实际完成日期'
   if (start > props.businessDate) result.actualStart = '实际开始日期不能晚于业务日期'
   if (end > props.businessDate) result.actualEnd = '实际完成日期不能晚于业务日期'
   if (start && end && start > end && !result.actualEnd) result.actualEnd = '实际完成日期不能早于实际开始日期'
@@ -161,13 +165,14 @@ function sendRequest(): Promise<NodeItem> {
   const reason = form.reason.trim()
   const path = `/nodes/${props.node.id}`
   if (props.mode === 'reopen') return api<NodeItem>('POST', `${path}/reopen`, { expectedStatus: 'DONE', reason })
+  if (delivery.value) return api<NodeItem>('POST', `${path}/record-delivery`, datesPayload(reason))
   if (props.mode === 'dates') return api<NodeItem>('PUT', `${path}/actual-dates`, datesPayload(reason))
   const moduleId = form.target === PROJECT_TARGET ? null : Number(form.target)
   return api<NodeItem>('POST', `${path}/move`, { moduleId, expectedModuleId: expectedModuleId.value, reason })
 }
 
 function datesPayload(reason: string) {
-  const actualEnd = props.node.status === 'IN_PROGRESS' ? null : form.actualEnd || null
+  const actualEnd = needsEnd.value ? form.actualEnd || null : null
   return { expectedStatus: props.node.status, actualStart: form.actualStart || null, actualEnd, reason }
 }
 
@@ -226,13 +231,13 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', warnBeforeUnloa
     <el-form label-position="top" :disabled="saving || !!denial" @submit.prevent>
       <p v-if="mode === 'reopen'" class="correction-hint">将把已完成的工作项重新打开，以便继续处理。</p>
 
-      <template v-else-if="mode === 'dates'">
-        <el-form-item label="实际开始日期" :required="node.status === 'IN_PROGRESS'" :error="errors.actualStart">
+      <template v-else-if="withDates">
+        <el-form-item label="实际开始日期" :required="!needsEnd" :error="errors.actualStart">
           <el-date-picker
             v-model="form.actualStart" type="date" value-format="YYYY-MM-DD"
             :disabled-date="isFutureDate" placeholder="选择日期" clearable />
         </el-form-item>
-        <el-form-item v-if="node.status === 'DONE'" label="实际完成日期" required :error="errors.actualEnd">
+        <el-form-item v-if="needsEnd" label="实际完成日期" required :error="errors.actualEnd">
           <el-date-picker
             v-model="form.actualEnd" type="date" value-format="YYYY-MM-DD"
             :disabled-date="isFutureDate" placeholder="选择日期" clearable />
@@ -261,7 +266,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', warnBeforeUnloa
 
     <template #footer>
       <el-button :disabled="saving" @click="requestClose">取消</el-button>
-      <el-button type="primary" :loading="saving" :disabled="!!denial || !!staleMessage" @click="submit">确认</el-button>
+      <el-button type="primary" :loading="saving" :disabled="!!denial || !!staleMessage" @click="submit">{{ delivery ? '补记交付' : '确认' }}</el-button>
     </template>
   </el-dialog>
 </template>
