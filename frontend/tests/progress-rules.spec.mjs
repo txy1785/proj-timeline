@@ -34,5 +34,5 @@ test('delivered percent matches backend rounding and never shows 100 before ever
 test('a blocked task with no overdue dates never gets a green verdict', () => {
   const blocked = node('IN_PROGRESS','2026-10-29')
   blocked.flags.blocked = true
-  expect(scheduleVerdict(scheduleProgress([blocked],'2026-10-27'))).toEqual({label:'受阻 1 项，暂无延期',tone:'info'})
+  expect(scheduleVerdict(scheduleProgress([blocked],'2026-10-27'))).toEqual({label:'受阻 1 项，暂无逾期',tone:'info'})
 })

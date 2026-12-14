@@ -2,7 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import type { User } from '../api/types'
 import { useAuthStore } from '../stores/auth'
-import { daysBetween, shortDate, weekday } from '../utils/date'
+import { addDays, daysBetween, shortDate, weekday } from '../utils/date'
 import { ganttData, ganttScale, type GanttItem, type TimelineTask } from '../utils/gantt'
 import { canManageNode, isNodeClosed } from '../utils/permissions'
 import { hasWorkItemRisk, NODE_STATUS_LABELS } from '../utils/workItem'
@@ -45,7 +45,12 @@ const maxZoom=computed(()=>{
 const allRows=computed(()=>[...data.value.open,...data.value.history])
 const keys=computed(()=>new Set(allRows.value.flatMap(row=>row.marks.map(mark=>mark.kind))))
 const axisDates=computed(()=>{
-  const {first,last}=data.value
+  let {first,last}=data.value
+  if (scale.value && zoom.value>1) {
+    const day=canvas.value/scale.value.count
+    first=addDays(scale.value.start,Math.floor(scrollLeft.value/day))
+    last=addDays(scale.value.start,Math.ceil((scrollLeft.value+available.value)/day)-1)
+  }
   const start=first.replaceAll('-','/')
   if (first===last) return start
   return start+' – '+(first.slice(0,4)===last.slice(0,4)?shortDate(last):last.replaceAll('-','/'))
@@ -82,22 +87,13 @@ function changed(id:number) {
 
 function displayDate(date:string) {
   const {first,last}=data.value
-  return first.slice(0,4)!==last.slice(0,4) ? date.replaceAll('-','/') : shortDate(date)
-}
-function planDates(node:TimelineTask) {
-  const {planStart:start,planEnd:end}=node
-  if (!end) return ''
-  if (!start) return displayDate(end)+' 截止'
-  return start===end?displayDate(end):displayDate(start)+' – '+displayDate(end)
+  return first.slice(0,4)!==last.slice(0,4) || first.slice(0,4)!==date.slice(0,4) ? date.replaceAll('-','/') : shortDate(date)
 }
 function eventLabel(row:typeof allRows.value[number]) {
   if (row.goal) return '阶段目标'
   const node=row.node
   if (node.status==='DONE') return node.actualEnd?displayDate(node.actualEnd)+' 交付':'交付日未记录'
-  if (row.late) {
-    const lateDays=props.businessDate && node.planEnd ? daysBetween(node.planEnd,props.businessDate) : 0
-    return lateDays>0?'延期 '+lateDays+' 天':'已延期'
-  }
+  if (row.late) return row.overdueDays?'逾期 '+row.overdueDays+' 天':'已逾期'
   const date=row.startsNext?node.planStart:node.planEnd
   if (date && props.businessDate) {
     const offset=daysBetween(props.businessDate,date)
@@ -113,8 +109,8 @@ function canPlan(node:TimelineTask) {
   return !isNodeClosed(node) && canManageNode(auth.user,props.members,node)
 }
 function labelDate(node:TimelineTask) {
-  const date=node.planEnd || node.planStart
-  return date ? date+' '+weekday(date) : ''
+  const date=node.planEnd
+  return date ? '修改截止日，当前为 '+date+' '+weekday(date) : '设置截止日'
 }
 </script>
 
@@ -122,28 +118,32 @@ function labelDate(node:TimelineTask) {
   <section v-if="allRows.length" class="surface gantt" :class="{stacked,undated:!scale}" :style="layout" :aria-label="scale?'项目甘特图':'待安排'">
     <header class="chart-tools">
       <h2>{{scale?'甘特图':'待安排'}} <small v-if="scale">{{axisDates}}</small></h2>
-      <div v-if="scale" class="keys">
-        <span v-if="keys.has('plan') || keys.has('start') || keys.has('deadline')"><i class="planned"/>计划</span>
-        <span v-if="keys.has('running')"><i class="started"/>开工至今</span>
-        <span v-if="keys.has('opened')"><i class="opened-key"/>实际开工</span>
-        <span v-if="keys.has('delivery')"><i class="delivered">✓</i>实际交付</span>
-        <span v-if="keys.has('milestone')"><i class="goal-key"/>目标</span>
-      </div>
       <div v-if="scale && maxZoom>1" class="zoom" role="group" aria-label="缩放时间轴">
         <template v-if="zoom>1 && !stacked">
-          <button :disabled="scrollLeft<1" aria-label="往前查看" @click="pan(-1)">‹</button>
-          <button :disabled="scrollLeft+available>=canvas-1" aria-label="往后查看" @click="pan(1)">›</button>
+          <button :disabled="scrollLeft<1" @click="pan(-1)">往前查看</button>
+          <button :disabled="scrollLeft+available>=canvas-1" @click="pan(1)">往后查看</button>
         </template>
-        <button :disabled="zoom===1" aria-label="缩小时间轴" @click="resize(zoom/2)">−</button>
-        <button :disabled="zoom===1" @click="resize(1)">全程</button>
-        <button :disabled="zoom>=maxZoom" aria-label="放大时间轴" @click="resize(zoom*2)">＋</button>
+        <button v-if="zoom>1" @click="resize(1)">显示全部日期</button>
+        <button v-if="zoom>1" @click="resize(zoom/2)">缩小时间轴</button>
+        <button :disabled="zoom>=maxZoom" @click="resize(zoom*2)">放大时间轴</button>
+      </div>
+      <div v-if="scale" class="keys" aria-label="图例">
+        <span v-if="keys.has('plan')"><i class="planned"/>计划工期</span>
+        <span v-if="keys.has('start') || keys.has('deadline')"><i class="single-date"/>{{keys.has('start') && keys.has('deadline')?'仅有开始日或截止日':keys.has('start')?'仅有开始日':'仅有截止日'}}</span>
+        <span v-if="keys.has('postponed')"><i class="extension"/>截止日推迟</span>
+        <span v-if="keys.has('overdue')"><i class="overrun"/>逾期未交</span>
+        <span v-if="keys.has('running')"><i class="started"/>实际开工至今</span>
+        <span v-if="keys.has('opened')"><i class="opened-key"/>实际开工</span>
+        <span v-if="keys.has('actual')"><i class="actual-key"/>实际工期</span>
+        <span v-if="keys.has('delivery')"><i class="delivered">✓</i>实际交付</span>
+        <span v-if="keys.has('milestone')"><i class="goal-key"/>阶段目标</span>
       </div>
     </header>
     <div ref="viewport" class="gantt-scroll" :class="{daily:scale?.daily}" :tabindex="zoom>1 ? 0 : undefined" @scroll.passive="scrollLeft=viewport?.scrollLeft || 0">
       <div v-if="scale" class="gantt-row gantt-head">
         <div v-if="!stacked" class="fixed">
           <span>任务 / 负责人</span>
-          <span>计划日期</span>
+          <span>计划开始与截止日</span>
         </div>
         <div class="ruler">
           <div
@@ -161,6 +161,9 @@ function labelDate(node:TimelineTask) {
             <RouterLink class="task-name" :aria-label="row.name" :to="'/nodes/'+row.node.id">{{row.node.name}}</RouterLink>
             <div class="task-info">
               <span v-if="row.part!=='done'" class="state" :class="row.node.status">{{NODE_STATUS_LABELS[row.node.status]}}</span>
+              <span v-if="eventLabel(row)" class="event">{{eventLabel(row)}}</span>
+              <span v-if="row.lateDelivery" class="delayed-delivery">{{row.lateDelivery}}</span>
+              <span v-if="row.postponedDays && row.node.postponedFrom" class="shift">原截止日 {{displayDate(row.node.postponedFrom)}}，推迟 {{row.postponedDays}} 天</span>
               <span v-if="hasWorkItemRisk(row.node,'blocked')" class="purple">受阻</span>
               <span>{{row.node.ownerName || '未分配'}}</span>
               <RouterLink v-if="row.node.moduleId" :to="'/projects/'+projectId+'/modules/'+row.node.moduleId">{{row.node.moduleName}}</RouterLink>
@@ -169,14 +172,14 @@ function labelDate(node:TimelineTask) {
             </div>
           </div>
           <div class="dates">
-            <span v-if="row.node.planStart && !row.node.planEnd && !row.startsNext">计划 {{displayDate(row.node.planStart)}} 开始</span>
+            <span v-if="row.node.planStart">计划开始 {{displayDate(row.node.planStart)}}</span>
             <div v-if="canPlan(row.node)" class="reschedule" :title="labelDate(row.node)">
               <TaskPlan :node="row.node.planNode || row.node" :members="members" field="date" date-action :disabled="disabled" @busy="emit('busy',$event)" @changed="changed(row.node.id)">
-                {{planDates(row.node) || '定截止日'}}
+                {{row.node.planEnd ? '截止日 '+displayDate(row.node.planEnd) : '定截止日'}}
               </TaskPlan>
             </div>
-            <span v-else-if="row.node.planEnd || row.part!=='done'" :title="labelDate(row.node)">{{planDates(row.node) || '截止日未定'}}</span>
-            <small v-if="eventLabel(row)" class="event">{{eventLabel(row)}}</small>
+            <span v-else-if="row.node.planEnd">截止日 {{displayDate(row.node.planEnd)}}</span>
+            <span v-else-if="row.part!=='done'">截止日未定</span>
           </div>
         </div>
         <div v-else class="fixed">
@@ -186,12 +189,15 @@ function labelDate(node:TimelineTask) {
           </div>
           <time class="dates" :datetime="row.goal.targetDate">{{displayDate(row.goal.targetDate)}}</time>
         </div>
-        <div v-if="scale" class="lane" :class="{blank:!row.marks.length}">
+        <div v-if="scale" class="lane" :class="{blank:!row.marks.length,shifted:row.postponedDays,split:row.split}">
           <span v-if="scale.todayX!=null" class="today-line" :style="{left:scale.todayX+'%'}"/>
           <el-tooltip v-if="row.marks.length" :persistent="false" :show-after="180" placement="top" :content="row.description">
             <RouterLink class="plot" :to="row.node?'/nodes/'+row.node.id:'/projects/'+projectId+'/settings?tab=targets'" :aria-label="row.name+'，'+row.description">
               <span v-for="mark in row.marks" :key="mark.kind" :class="['mark',mark.kind,{point:!mark.to}]" :style="scale.markStyle(mark)" :data-from="mark.from" :data-to="mark.to">
                 <svg v-if="mark.kind==='delivery'" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.1 6.6 11 12.4 5"/></svg>
+                <span v-else-if="mark.kind==='overdue'" class="bar-label">逾期未交</span>
+                <span v-else-if="mark.kind==='running'" class="bar-label">{{displayDate(mark.from)}} 开工至今</span>
+                <span v-else-if="mark.kind==='plan' && mark.to" class="bar-label">计划 {{daysBetween(mark.from,mark.to)+1}} 天</span>
               </span>
             </RouterLink>
           </el-tooltip>
@@ -204,24 +210,30 @@ function labelDate(node:TimelineTask) {
 <style scoped>
 .gantt{padding:0;min-width:0;overflow:hidden;color:#1d3359;border-radius:12px;box-shadow:0 3px 12px #233d6606}
 .chart-tools,.chart-tools h2,.keys,.keys span,.zoom,.task-info{display:flex;align-items:center}
-.chart-tools{padding:14px 20px;gap:12px 24px;flex-wrap:wrap;justify-content:space-between}
+.chart-tools{padding:14px 20px;gap:10px 20px;flex-wrap:wrap;justify-content:space-between}
 .chart-tools h2{margin:0 auto 0 0;gap:14px;flex-wrap:wrap;font-size:18px}
 .chart-tools small,.keys{font-size:13px;font-weight:400;color:#506480}
-.keys{gap:16px;flex-wrap:wrap}
+.keys{order:1;gap:8px 16px;flex-wrap:wrap;flex:1 1 auto;justify-content:flex-end}
 .keys span{gap:6px;white-space:nowrap}
 .keys i{box-sizing:border-box;display:inline-grid;place-items:center;width:19px;border-radius:3px}
-.keys .planned{height:11px;background:#e4ebf7;border:1px solid #a9bddc}
-.keys .started{height:6px;background:#306be9}
+.keys .planned,.plan{background:#dfeafb;border:1px solid #93b1db;color:#31558a}
+.keys .extension,.mark.postponed{height:4px;background:repeating-linear-gradient(to right,#d4770c 0 6px,transparent 6px 9px);border-radius:1px}
+.keys .extension{width:22px}
+.keys .overrun,.overdue{background:repeating-linear-gradient(120deg,#fff0f1 0 6px,#ffdce0 6px 9px);border:1px solid #ec8794;color:#a51e36}
+.keys :is(.planned,.overrun){height:12px;width:22px}
+.keys .single-date{width:5px;height:14px;background:#54749f}
+.keys .started{height:5px;background:#326fea;position:relative}
+.keys .started::after{content:'';position:absolute;right:-1px;top:-2px;border-radius:50%;width:9px;height:9px;background:#2964dc}
 .keys .opened-key,.mark.opened{width:10px;height:10px;border-radius:50%;background:#2964dc}
+.keys .actual-key{height:6px;background:#15866c}
 .keys .delivered{width:14px;height:14px;border-radius:50%;background:#128368;color:white;font:600 11px/14px system-ui}
 .keys .goal-key{width:10px;height:10px;border-radius:2px;background:#7954c9;transform:rotate(45deg)}
-.zoom{border:1px solid var(--line);border-radius:7px}
+.chart-tools:has(.keys span:nth-child(6)) .keys{order:3;flex-basis:100%;justify-content:flex-start}
+.zoom{margin-left:auto;border:1px solid #ccdaed;border-radius:7px;order:2;font-size:13px}
 .zoom button{border:0;background:none;padding:0 10px;font:inherit;height:32px;min-width:34px;color:var(--blue);cursor:pointer}
-.zoom button[aria-label]{font-size:17px}
 .zoom button+button{border-left:1px solid var(--line)}
 .zoom button:hover:enabled{background:#edf4ff}
 .zoom button:disabled{cursor:default;color:#8998b0}
-.zoom button:not([aria-label]):disabled{color:#475d7c}
 .gantt-scroll{max-height:clamp(400px,67vh,920px);overflow:auto;position:relative;isolation:isolate;scroll-padding-top:60px;scrollbar-color:#bac8db transparent;scrollbar-width:thin}
 .gantt-row{width:calc(var(--fixed) + var(--canvas));display:grid;grid-template-columns:var(--fixed) var(--canvas);align-items:stretch;--row:#fff;background:var(--row);border-top:1px solid #e6edf5;font-variant-numeric:tabular-nums}
 .gantt-head{position:sticky;top:0;z-index:4;--row:#f6f8fc;color:#43597a;font-size:13px;box-shadow:0 1px var(--line);border-color:var(--line)}
@@ -237,7 +249,7 @@ function labelDate(node:TimelineTask) {
 .tick small{font-size:12px}
 .weekend{background:#eef3fa}
 .today{background:#e4eeff;color:#1755ca;font-weight:600}
-.item{scroll-margin-block:8px;min-height:60px}
+.item{scroll-margin-block:8px;min-height:68px}
 .item:hover,.item:focus-within{--row:#f6faff}
 .item.done:first-child,.item:not(.done)+.done{border-top-color:#cfdae9}
 .task-name,.day-goal{font-size:14px;line-height:1.45;font-weight:600;overflow-wrap:anywhere}
@@ -250,29 +262,40 @@ function labelDate(node:TimelineTask) {
 .reschedule :deep(.change-date){max-width:100%;font-size:13px;min-height:25px;justify-content:flex-end;padding:0 3px;line-height:1.5;gap:5px;font-variant-numeric:tabular-nums}
 .reschedule :deep(.change-date svg){flex:none;width:14px;height:14px}
 .reschedule:has(.el-date-editor){width:136px}
-.dates .event{color:#3061aa;font-size:12px}
-.late .event{color:#c03549;font-weight:600}
+.event{color:#285db5}
+.late .event,.shift,.delayed-delivery{display:inline-block;border-radius:4px;padding:1px 6px;font-weight:600}
+.late .event{color:#b01d37;background:#ffeaed}
+.shift{color:#904e03;background:#fff1d6;border:1px dashed #d99030}
+.delayed-delivery{color:#854909;background:#fff3dc}
 .done .event{color:#10775d}
 .goal .day-goal,.goal .task-info,.goal .dates{color:#6444b2}
-.lane{--grid:linear-gradient(to right,#e8eff7 1px,transparent 1px) var(--origin) 0/var(--spacing) 100%;background:var(--grid)}
+.lane{--plan-y:50%;--actual-y:50%;--grid:linear-gradient(to right,#e8eff7 1px,transparent 1px) var(--origin) 0/var(--spacing) 100%;background:var(--grid)}
 .daily .lane{background:var(--grid),linear-gradient(to right,transparent 71.4286%,#e5ecf755 71.4286%) var(--monday) 0/var(--week) 100%}
 .today-line{background:#608ae5;width:1.5px}
 .plot{position:absolute;inset:0}
 .plot:focus-visible{outline:2px solid #2469e8;outline-offset:-2px}
-.mark{display:block;box-sizing:border-box;position:absolute;top:50%;transform:translateY(-50%);border-radius:5px;min-width:3px}
+.mark{display:block;box-sizing:border-box;position:absolute;top:var(--plan-y);transform:translateY(-50%);border-radius:5px;min-width:3px}
 .mark.point{transform:translate(-50%,-50%)}
-.plan{background:#e1eafb;border:1px solid #adc5e8;height:24px}
-.late .plan{background:#ffe4e7;border-color:#ef9eaa}
-.done .plan{background:#e5edf6;border-color:#b9cce0}
-.start,.deadline{width:5px;background:#54749f;height:23px}
-.late .deadline{background:#d8475e}
-.running,.actual{background:#326fea;height:8px;border-radius:6px}
+.split{--plan-y:31%;--actual-y:74%}
+.split .mark:is(.running,.actual,.opened,.delivery){top:var(--actual-y)}
+/* 整段计划往后移时，推迟区间也不能盖住新计划或单独的截止点。 */
+.lane.shifted{--plan-y:59%;min-height:48px}
+.lane.shifted.split{--plan-y:42%;--actual-y:79%;min-height:70px}
+.mark.postponed{top:calc(var(--plan-y) - 18px)}
+.mark:is(.plan,.overdue,.running){container-type:inline-size}
+.mark:is(.plan,.overdue){height:22px}
+.bar-label{display:none;position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);font-size:12px;font-weight:600;line-height:18px;white-space:nowrap;pointer-events:none}
+@container (min-width:88px){.bar-label{display:block}}
+@container (max-width:140px){.running .bar-label{display:none}}
+.running .bar-label{color:#1c56c3;background:var(--row);padding:0 7px;border-radius:4px}
+.overdue .bar-label{background:#fff0f1;padding:0 6px;border-radius:4px}
+.start,.deadline{width:5px;background:#54749f;height:23px;z-index:1}
+.running,.actual{background:#326fea;height:6px;border-radius:6px}
 .running::after{content:"";width:10px;height:10px;position:absolute;top:50%;right:0;transform:translate(50%,-50%);background:#2964dc;border-radius:50%;box-shadow:0 0 0 2px white}
 .actual,.delivery{background:#15866c}
 .actual{min-width:7px}
 .running{min-width:0}
 .tick:not(.daily).today{border-radius:5px}
-.actual.point{width:9px;height:9px;border-radius:50%}
 .delivery{width:17px;height:17px;border-radius:50%;box-shadow:0 0 0 2px white}
 .delivery svg{stroke:white;stroke-linecap:round;stroke-linejoin:round;fill:none;stroke-width:2.2}
 .milestone.point{width:15px;height:15px;border-radius:3px;background:#7954c9;transform:translate(-50%,-50%) rotate(45deg)}
@@ -282,7 +305,8 @@ function labelDate(node:TimelineTask) {
 .stacked .chart-tools{padding:12px 12px;gap:8px}
 .stacked .chart-tools h2{gap:2px 10px;font-size:17px;min-width:0}
 .stacked .chart-tools small{font-size:12px}
-.stacked .keys{gap:6px 10px;font-size:12px}
+.stacked .keys{gap:6px 10px;font-size:12px;order:2;justify-content:flex-start;flex-basis:100%}
+.stacked .zoom{order:1;font-size:12px}
 .stacked .zoom button{height:36px;min-width:32px;padding-inline:6px}
 .stacked .gantt-row{display:block}
 .stacked .fixed{width:var(--viewport);box-sizing:border-box;grid-template-columns:minmax(0,1fr) minmax(110px,33%);border-right:0;padding:10px 12px 6px}
@@ -295,14 +319,15 @@ function labelDate(node:TimelineTask) {
 .stacked .reschedule:has(.el-date-editor){max-width:calc(100% + 22px)}
 .stacked .item{min-height:0}
 .stacked .lane{height:36px}
+.stacked .lane.split{height:56px}
 .stacked .blank{display:none}
-.stacked .plan{height:20px}
+.stacked .mark:is(.plan,.overdue){height:20px}
 .stacked .task-info{gap:2px 6px}
 .stacked .item:last-child{padding-bottom:4px}
 @media(max-width:545px){
   .stacked .chart-tools h2{order:0}
   .stacked .chart-tools small{display:block;width:100%}
-  .stacked .keys{order:2}
   .stacked .chart-tools:has(.zoom) h2{flex:1 1 100px}
+  .stacked .zoom:has(button+button){max-width:100%;flex-wrap:wrap}
 }
 </style>

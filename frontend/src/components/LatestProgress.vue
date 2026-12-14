@@ -7,7 +7,7 @@ defineProps<{ node: NodeItem }>()
 
 <template>
   <div v-if="hasWorkItemRisk(node, 'blocked') && node.blockedReason && node.blockedReason !== node.latestNote" class="latest-line purple">受阻 · {{ node.blockedReason }}</div>
-  <div v-if="hasWorkItemRisk(node, 'overdue') && node.overdueReason && node.overdueReason !== node.latestNote" class="latest-line danger">延期 · {{ node.overdueReason }}</div>
+  <div v-if="hasWorkItemRisk(node, 'overdue') && node.overdueReason && node.overdueReason !== node.latestNote" class="latest-line danger">逾期 · {{ node.overdueReason }}</div>
   <RouterLink v-if="node.latestNote" class="latest-line latest-note" :to="'/nodes/' + node.id + '?tab=records'">
     <span>{{ node.latestNoteBy }} · {{ formatDateTime(node.latestNoteAt).slice(5,16) }}</span> {{ node.latestNote }}
   </RouterLink>

@@ -119,7 +119,7 @@ function dayTitle(date:string) {
 function relativeDay(date:string) {
   if (!businessDate.value) return ''
   const offset=daysBetween(businessDate.value,date)
-  if (offset<0) return '延期 '+(-offset)+' 天'
+  if (offset<0) return '逾期 '+(-offset)+' 天'
   if (offset===0) return '今天'
   if (offset===1) return '明天'
   return ''
@@ -174,7 +174,7 @@ async function saved(node?:NodeItem,options?:{continue?:boolean}) {
         <small v-if="businessDate">{{agenda.upcoming.length?'最近安排':remaining?'需要跟进':'交付情况'}}</small>
         <strong v-if="nextStep">{{nextStep}}</strong>
         <div v-if="progress.behind || progress.blocked || progress.unscheduled" class="risks" :class="{emphasis:!nextStep}">
-          <RouterLink v-if="progress.behind" class="danger" :to="'/projects/'+id+'/work-items?risk=overdue'">延期 {{progress.behind}} 项 →</RouterLink>
+          <RouterLink v-if="progress.behind" class="danger" :to="'/projects/'+id+'/work-items?risk=overdue'">逾期未交 {{progress.behind}} 项 →</RouterLink>
           <RouterLink v-if="progress.blocked" class="purple" :to="'/projects/'+id+'/work-items?risk=blocked'">受阻 {{progress.blocked}} 项 →</RouterLink>
           <RouterLink v-if="progress.unscheduled" :to="'/projects/'+id+'/work-items?pending=unscheduled'">{{progress.unscheduled}} 项待定截止日 →</RouterLink>
         </div>

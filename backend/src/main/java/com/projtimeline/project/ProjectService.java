@@ -110,6 +110,7 @@ public class ProjectService {
                 WHERE n.project_id=:project ORDER BY n.plan_start,n.sort_order,n.id
                 """, Map.of("project", projectId));
         nodes.forEach(this::decorateNode);
+        addPostponedDeadlines(projectId, nodes);
         for (Map<String, Object> module : modules) {
             long moduleId = number(module.get("id"));
             module.put("nodes", nodes.stream().filter(n -> n.get("moduleId") != null && number(n.get("moduleId")) == moduleId).toList());
@@ -118,6 +119,53 @@ public class ProjectService {
         project.put("projectWorkItems", nodes.stream().filter(n -> n.get("moduleId") == null).toList());
         project.put("stageTargets", stageTargets(projectId));
         return project;
+    }
+
+    /** RESCHEDULE 也记录改名、换负责人和更正实际日期。只看最近一次真正变动的截止日。 */
+    private void addPostponedDeadlines(long projectId, List<Map<String, Object>> nodes) {
+        Map<Long, Map<String, Object>> pending = new HashMap<>();
+        for (var node : nodes) {
+            if (node.get("planEnd") != null && Set.of("NOT_STARTED", "IN_PROGRESS").contains(node.get("status")))
+                pending.put(number(node.get("id")), node);
+        }
+        if (pending.isEmpty()) return;
+        // 在库内截取截止日，跳过无变化的编辑，每个任务最多读取一对日期。
+        var changes = db.list("""
+                WITH deadlines AS (
+                    SELECT l.id,l.node_id,
+                           CAST(JSON_EXTRACT(l.before_value,'$.planEnd') AS CHAR(64)) AS prior_end,
+                           CAST(COALESCE(JSON_EXTRACT(l.after_value,'$.end'),
+                                         JSON_EXTRACT(l.after_value,'$.planEnd')) AS CHAR(64)) AS new_end
+                    FROM node_logs l JOIN nodes n ON n.id=l.node_id
+                    WHERE n.project_id=:project AND n.status IN ('NOT_STARTED','IN_PROGRESS')
+                      AND n.plan_end IS NOT NULL AND l.action='RESCHEDULE'
+                ), changes AS (
+                    SELECT node_id,prior_end,new_end,ROW_NUMBER() OVER (PARTITION BY node_id ORDER BY id DESC) AS seq
+                    FROM deadlines
+                    WHERE new_end IS NOT NULL AND (prior_end IS NULL OR prior_end<>new_end)
+                )
+                SELECT node_id,prior_end,new_end FROM changes WHERE seq=1
+                """, Map.of("project", projectId));
+        for (var change : changes) {
+            var node = pending.get(number(change.get("nodeId")));
+            LocalDate end = loggedDate(db.parseJson(change.get("newEnd")));
+            if (node == null || end == null || !end.equals(node.get("planEnd"))) continue;
+            LocalDate prior = loggedDate(db.parseJson(change.get("priorEnd")));
+            if (prior != null && prior.isBefore(end)) node.put("postponedFrom", prior);
+        }
+    }
+
+    // 兼容日志里 ISO 日期和 Jackson 的 [年,月,日]。缺失或无效的历史记录不能证明曾推迟。
+    private static LocalDate loggedDate(Object value) {
+        try {
+            if (value instanceof String text) return LocalDate.parse(text);
+            if (value instanceof List<?> date && date.size() == 3 && date.get(0) instanceof Integer year
+                    && date.get(1) instanceof Integer month && date.get(2) instanceof Integer day)
+                return LocalDate.of(year, month, day);
+        } catch (java.time.DateTimeException ignored) {
+            return null;
+        }
+        return null;
     }
 
     public List<Map<String, Object>> members(long projectId) {

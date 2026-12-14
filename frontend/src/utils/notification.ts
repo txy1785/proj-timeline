@@ -1,6 +1,6 @@
 /** 通知类型的中文标签：与后端 `notifications.type` 枚举一一对应，新增类型时同步这里与接口文档。 */
 const NOTIFICATION_TYPE_LABELS: Record<string, string> = {
-  OVERDUE_ALERT: '延期提醒',
+  OVERDUE_ALERT: '逾期提醒',
   BLOCK_ALERT: '受阻提醒',
   TASK_ASSIGN: '工作分派',
   NODE_DONE: '功能已交付',

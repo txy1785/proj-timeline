@@ -7,10 +7,10 @@ type ScheduleNode = Pick<NodeItem, 'status' | 'planEnd' | 'flags'>
 export interface ScheduleProgress {
   total: number
   done: number
-  /** 计划完成日早于业务今天的未取消项；其中已交付 dueDone 项，其余即延期 behind 项。 */
+  /** 计划完成日早于业务今天的未取消项；其中已交付 dueDone 项，其余即逾期 behind 项。 */
   due: number
   dueDone: number
-  /** 未关闭且已延期的项，与风险列表同口径。 */
+  /** 未关闭且已逾期的项，与风险列表同口径。 */
   behind: number
   /** 未关闭且没有计划完成日的项；来源未提供时为 undefined。 */
   unscheduled?: number
@@ -20,7 +20,7 @@ export interface ScheduleProgress {
   timePercent?: number
 }
 
-/** 进度对照计划：已过计划完成日的项拆成已交付与延期，进行中不估算完成量。 */
+/** 进度对照计划：已过计划完成日的项拆成已交付与逾期，进行中不估算完成量。 */
 export function scheduleProgress(nodes: ScheduleNode[], today: string, plan?: { planStart: string; planEnd?: string }): ScheduleProgress {
   const { total, done } = workItemCounts(nodes)
   const dueNodes = today ? nodes.filter(node => node.status !== 'CANCELLED' && !!node.planEnd && node.planEnd < today) : []
@@ -31,14 +31,14 @@ export function scheduleProgress(nodes: ScheduleNode[], today: string, plan?: { 
   return { total, done, blocked, due: dueNodes.length, dueDone, behind, unscheduled, donePercent: deliveredPercent(done, total), timePercent: timeElapsed(plan, today) }
 }
 
-/** 判定优先级：延期 > 受阻 > 待排期 > 暂无延期；有待排期项时不能宣称按计划。 */
+/** 判定优先级：逾期 > 受阻 > 待排期 > 暂无逾期；有待排期项时不能宣称按计划。 */
 export function scheduleVerdict(progress: Pick<ScheduleProgress, 'total' | 'done' | 'behind' | 'blocked' | 'unscheduled'>): { label: string; tone: 'success' | 'danger' | 'info' } {
   if (!progress.total) return { label: '尚无有效工作项', tone: 'info' }
   if (progress.done === progress.total) return { label: '已登记工作项全部交付', tone: 'success' }
   if (progress.behind) return { label: `落后 ${progress.behind} 项`, tone: 'danger' }
-  if (progress.blocked) return { label: `受阻 ${progress.blocked} 项，暂无延期`, tone: 'info' }
+  if (progress.blocked) return { label: `受阻 ${progress.blocked} 项，暂无逾期`, tone: 'info' }
   if (progress.unscheduled) return { label: `待排期 ${progress.unscheduled} 项`, tone: 'info' }
-  return { label: '暂无延期', tone: 'success' }
+  return { label: '暂无逾期', tone: 'success' }
 }
 
 function isOpen(node: Pick<NodeItem, 'status'>): boolean {

@@ -37,7 +37,7 @@ class OptionalPlanningTest {
         assertThat(node.get("ownerId")).isNull();
         f.login(1,"USER");
         assertThatThrownBy(()->f.work.overdueReason(id,"没有计划日期")).isInstanceOf(BusinessException.class)
-                .hasMessageContaining("未延期");
+                .hasMessageContaining("未逾期");
     }
 
     @Test void missingOrZeroOwnerFallsBackToModuleOwnerOrProjectManager(){

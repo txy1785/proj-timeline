@@ -374,11 +374,11 @@ public class WorkService {
         Map<String, Object> before = db.one("SELECT project_id,module_id,status,plan_end,overdue_reason FROM nodes WHERE id=:id FOR UPDATE", Map.of("id", id), "工作项不存在");
         permissions.requireNodeManager(id);
         LocalDate end = (LocalDate) before.get("planEnd"); String status = Objects.toString(before.get("status"));
-        if (!(Set.of("NOT_STARTED", "IN_PROGRESS").contains(status) && end != null && end.isBefore(LocalDate.now(clock)))) throw BusinessException.badRequest("工作项当前未延期");
+        if (!(Set.of("NOT_STARTED", "IN_PROGRESS").contains(status) && end != null && end.isBefore(LocalDate.now(clock)))) throw BusinessException.badRequest("工作项当前未逾期");
         if (reason.trim().equals(before.get("overdueReason"))) return node(id);
         updateOne("UPDATE nodes SET overdue_reason=:reason WHERE id=:id", Map.of("id", id, "reason", reason.trim()));
-        log(id, "OVERDUE_REASON", "提交延期原因", map("reason", before.get("overdueReason")), Map.of("reason", reason.trim()));
-        notifyManagers(number(before.get("projectId")), longOrNull(before.get("moduleId")), "OVERDUE_ALERT", "工作项延期说明已更新", "/nodes/" + id);
+        log(id, "OVERDUE_REASON", "提交逾期原因", map("reason", before.get("overdueReason")), Map.of("reason", reason.trim()));
+        notifyManagers(number(before.get("projectId")), longOrNull(before.get("moduleId")), "OVERDUE_ALERT", "工作项逾期说明已更新", "/nodes/" + id);
         return node(id);
     }
 

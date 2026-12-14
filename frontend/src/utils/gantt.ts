@@ -1,5 +1,6 @@
 import type { NodeItem, StageTarget } from '../api/types'
 import { addDays, compareOptionalDates, daysBetween, shortDate, weekday, weekStart } from './date'
+import { isNodeClosed } from './permissions'
 import { hasWorkItemRisk } from './workItem'
 
 export type TimelineTask = NodeItem & { planNode?: NodeItem }
@@ -8,7 +9,7 @@ export type GanttItem =
   | { goal:StageTarget; node?:never; part:'upcoming'|'past' }
 
 type Mark = {
-  kind:'plan'|'start'|'deadline'|'opened'|'running'|'actual'|'delivery'|'milestone'
+  kind:'plan'|'postponed'|'overdue'|'start'|'deadline'|'opened'|'running'|'actual'|'delivery'|'milestone'
   from:string
   to?:string
   label:string
@@ -16,11 +17,19 @@ type Mark = {
 
 function marksFor(item:GanttItem, today:string):Mark[] {
   if (item.goal) return [{kind:'milestone',from:item.goal.targetDate,label:'阶段目标'}]
-  const {planStart,planEnd,actualStart,actualEnd,status}=item.node
+  const {planStart,planEnd,postponedFrom,actualStart,actualEnd,status}=item.node
   const marks:Mark[]=[]
   if (planStart && planEnd) marks.push({kind:'plan',from:planStart,to:planEnd,label:'计划'})
   else if (planStart) marks.push({kind:'start',from:planStart,label:'计划开始'})
   else if (planEnd) marks.push({kind:'deadline',from:planEnd,label:'计划截止'})
+
+  // 推迟的是上次截止日，逾期从当前截止日次日算。两段可以同时存在。
+  if (planEnd && postponedFrom && postponedFrom<planEnd && !isNodeClosed(item.node)) {
+    marks.push({kind:'postponed',from:addDays(postponedFrom,1),to:planEnd,label:'截止日推迟'})
+  }
+  if (planEnd && today>planEnd && hasWorkItemRisk(item.node,'overdue')) {
+    marks.push({kind:'overdue',from:addDays(planEnd,1),to:today,label:'逾期未交'})
+  }
 
   // 进行中只画从实开到业务日的已过时间，不推算完成量或未来结束日。
   if (status==='IN_PROGRESS' && actualStart) {
@@ -29,10 +38,15 @@ function marksFor(item:GanttItem, today:string):Mark[] {
       : {kind:'opened',from:actualStart,label:'实际开始'})
   }
   if (status==='DONE') {
-    if (actualStart) marks.push({kind:'actual',from:actualStart,to:actualEnd,label:actualEnd?'实际工期':'实际开始'})
+    if (actualStart && actualEnd) marks.push({kind:'actual',from:actualStart,to:actualEnd,label:'实际工期'})
+    else if (actualStart) marks.push({kind:'opened',from:actualStart,label:'实际开始'})
     if (actualEnd) marks.push({kind:'delivery',from:actualEnd,label:'实际交付'})
   }
   return marks
+}
+
+function duration(mark?:Mark) {
+  return mark?.to ? daysBetween(mark.from,mark.to)+1 : 0
 }
 
 export function ganttData(items:GanttItem[],today:string) {
@@ -43,11 +57,26 @@ export function ganttData(items:GanttItem[],today:string) {
       if (!first || from<first) first=from
       if ((to || from)>last) last=to || from
     }
+    const {planEnd,postponedFrom,actualEnd,status}=item.node || {}
+    const lateDelivery=actualEnd && status==='DONE' && planEnd && actualEnd>planEnd
+      ? '晚交 '+daysBetween(planEnd,actualEnd)+' 天' : ''
+    const split=marks.some(mark=>mark.kind==='plan' || mark.kind==='start' || mark.kind==='deadline')
+      && marks.some(mark=>mark.kind==='running' || mark.kind==='opened' || mark.kind==='actual' || mark.kind==='delivery')
+    const overdueDays=duration(marks.find(mark=>mark.kind==='overdue'))
+    const postponedDays=duration(marks.find(mark=>mark.kind==='postponed'))
+    const descriptions=marks.map(mark=>{
+      const range=mark.from+(mark.to && mark.to!==mark.from?' 至 '+mark.to:'')
+      if (mark.kind==='postponed') return '截止日从 '+postponedFrom+' 推迟至 '+mark.to
+      if (mark.kind==='overdue') return '逾期未交 '+overdueDays+' 天，'+range
+      return mark.label+' '+range
+    })
+    if (lateDelivery) descriptions.push(lateDelivery)
     return {
-      ...item, marks, key:item.node?'n'+item.node.id:'g'+item.goal.id,
+      ...item, marks, split, lateDelivery, overdueDays, postponedDays,
+      key:item.node?'n'+item.node.id:'g'+item.goal.id,
       name:item.node?.planNode?.name || item.node?.name || item.goal?.name,
       late:item.node && hasWorkItemRisk(item.node,'overdue'),
-      description:marks.map(m=>m.label+' '+m.from+(m.to && m.to!==m.from?' 至 '+m.to:'')).join('，')
+      description:descriptions.join('，')
     }
   })
   const dated=rows.filter(row=>row.marks.length)
@@ -108,5 +137,5 @@ export function ganttScale(first:string,last:string,today:string,width:number) {
     '--week':7*dayWidth+'px',
     '--monday':-weekdayIndex*dayWidth+'px'
   }
-  return {count,ticks,todayX,daily,markStyle,position,grid}
+  return {start,count,ticks,todayX,daily,markStyle,position,grid}
 }

@@ -35,13 +35,13 @@ async function setup(page, role='USER', id=2, archived=false) {
   return { puts, notes, task }
 }
 
-test('概览直达任务，风险数字独立切换，从详情回来恢复搜索，重新进延期不带老条件',async({page})=>{
+test('概览直达任务，风险数字独立切换，从详情回来恢复搜索，重新进逾期不带老条件',async({page})=>{
   await setup(page)
   await page.goto('/projects/1/overview')
   await expect(page.locator('.task-title')).toHaveText(['订单接口开发','支付验收','原功能工作项'])
   await button(page,'待排期 1').click()
   await expect(page.locator('.task-title')).toHaveText(['原功能工作项'])
-  await button(page,'延期 1').click()
+  await button(page,'逾期 1').click()
   await expect(page.locator('.task-title')).toHaveText(['订单接口开发'])
   await button(page,'未交付 3').click()
   await button(page,'筛选').click()
@@ -212,7 +212,7 @@ test('无开始日保留截止标记，未排期仍显示受阻，详情直接�
   task.flags.blocked=true
   await page.goto('/projects/1/timeline?view=chart')
   const line=page.locator('.agenda-task:has(.deadline)').filter({hasText:task.name})
-  await expect(line).toContainText('延期 1 天')
+  await expect(line).toContainText('逾期 1 天')
   await expect(line).toContainText('受阻')
   await button(page,task.name+'改截止日').click()
   await day(page,'29').click()
@@ -239,7 +239,7 @@ test('模块页项目任务全交付时直达全部未取消项目任务',async(
   await expect(page.locator('.task-content')).toContainText('已交付')
 })
 
-test('详情首屏直接写进展，按业务日算延期，一次提交延期说明与受阻',async({page})=>{
+test('详情首屏直接写进展，按业务日算逾期，一次提交逾期说明与受阻',async({page})=>{
   const {task,notes}=await setup(page)
   task.overdueReason=null
   await page.goto('/nodes/106')
@@ -247,7 +247,7 @@ test('详情首屏直接写进展，按业务日算延期，一次提交延期�
   await expect(editor).toBeVisible()
   await expect(page.locator('.node-page-head button:visible')).toHaveCount(4)
   await expect(page.locator('.node-page .el-tabs')).toHaveCount(0)
-  await button(page,'延期 1 天').click()
+  await button(page,'逾期 1 天').click()
   await expect(editor).toBeFocused()
   await editor.fill('缺测试环境，明天跟进')
   await page.getByText('同时标记受阻',{exact:true}).click()
@@ -272,12 +272,12 @@ test('实际改期导致说明冲突，保留草稿且不把旧说明应用到�
   await page.goto('/nodes/106')
   const editor=page.getByRole('textbox',{name:'进展内容'})
   await editor.fill('等待接口')
-  await page.getByText('同时更新延期说明').click()
-  await button(page,'发布并说明延期').click()
+  await page.getByText('同时更新逾期说明').click()
+  await button(page,'发布并说明逾期').click()
   await expect(page.locator('.plan-fields .el-date-editor input')).toHaveValue('2026-10-30')
   await expect(editor).toContainText('等待接口')
   await expect(button(page,'发布进展')).toBeEnabled()
-  await expect(page.getByText('同时更新延期说明')).toHaveCount(0)
+  await expect(page.getByText('同时更新逾期说明')).toHaveCount(0)
   expect(attempts).toBe(1)
 })
 
