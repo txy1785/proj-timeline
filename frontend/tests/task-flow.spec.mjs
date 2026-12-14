@@ -484,7 +484,7 @@ test('delivery requirements entered when publishing need a reason for structural
   })
 
   await page.goto('/projects/1/work-items')
-  await page.getByRole('button', { name: '按模块', exact: true }).click()
+  await page.getByRole('button', { name: '按模块分组', exact: true }).click()
   await page.locator('.group-row').filter({has:page.getByRole('link',{name:'订单与支付',exact:true})}).getByRole('button',{name:'新建任务',exact:true}).click()
   const form=page.getByRole('dialog',{name:'新建任务',exact:true})
   await form.locator('.el-form-item').filter({hasText:'任务名称'}).locator('input').fill('库存预警接口')

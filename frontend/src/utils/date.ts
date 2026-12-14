@@ -27,3 +27,8 @@ export function compareOptionalDates(left?: string | null, right?: string | null
   if (!left || !right) return left ? -1 : right ? 1 : 0
   return left.localeCompare(right)
 }
+
+/** 日期字符串按 UTC 解析，避免用户设备时区改变星期。 */
+export function weekday(value: string): string {
+  return '周日 周一 周二 周三 周四 周五 周六'.split(' ')[new Date(dateValue(value)).getUTCDay()] || ''
+}

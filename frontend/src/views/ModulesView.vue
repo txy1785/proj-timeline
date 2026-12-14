@@ -18,23 +18,23 @@ const projectLevelCount = computed(() => workItemCounts(project.value?.projectWo
     <el-alert v-if="error" :title="error" type="error" :closable="false"><el-button link type="primary" @click="refresh">重新加载</el-button></el-alert>
     <template v-if="project">
       <header class="page-head">
-        <div><h1>功能模块</h1></div>
+        <div><h1>任务分组</h1><p>按功能模块归拢任务，给每个模块指定负责人。</p></div>
         <div class="page-actions"><el-button v-if="isPm && active" type="primary" @click="moduleDialog = true">新建模块</el-button><RouterLink :to="`/projects/${projectId}/work-items?group=module`"><el-button>按模块查看任务</el-button></RouterLink></div>
       </header>
       <section v-if="!project.modules.length" class="surface empty">
         <h2>还没有功能模块</h2>
-        <p>模块是功能分组。先建立模块，再在模块里安排需要交付的小功能。</p>
+        <p>不分组也可以直接在任务清单添加任务。</p>
         <el-button v-if="isPm && active" type="primary" @click="moduleDialog = true">建立首个模块</el-button>
       </section>
       <div v-else class="module-grid">
         <section v-for="module in project.modules" :key="module.id" class="surface module-card">
           <div class="module-card-heading"><h2><RouterLink :to="`/projects/${projectId}/modules/${module.id}`">{{ module.name }}</RouterLink></h2><span class="module-count"><template v-if="module.nodes?.length">{{ workItemCounts(module.nodes).done }}/{{ workItemCounts(module.nodes).total }} 已交付</template><template v-else>尚未拆分</template></span></div>
           <p class="module-description">{{ module.description || '暂无模块说明' }}</p>
-          <div class="module-card-footer"><span>负责人 {{ module.ownerName }} · {{ module.nodes?.length || 0 }} 个工作项</span><RouterLink :to="`/projects/${projectId}/modules/${module.id}`">进入模块 →</RouterLink></div>
+          <div class="module-card-footer"><span>负责人 {{ module.ownerName }} · {{ module.nodes?.length || 0 }} 个任务</span><RouterLink :to="`/projects/${projectId}/modules/${module.id}`">进入模块 →</RouterLink></div>
         </section>
       </div>
       <section v-if="project.projectWorkItems.length" class="surface project-level">
-        <div><h2>项目级工作项</h2></div>
+        <div><h2>未分组任务</h2></div>
         <RouterLink :to="`/projects/${projectId}/work-items?moduleId=project&status=ALL`">{{ projectLevelCount.done }}/{{ projectLevelCount.total }} 已交付 · 查看项目任务 →</RouterLink>
       </section>
       <ModuleFormDialog v-model="moduleDialog" :project-id="projectId" :members="members" :default-owner-id="pmId" @saved="refresh" />

@@ -1,195 +1,264 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
-import type { NodeItem } from '../api/types'
+import { computed, ref, watch } from 'vue'
+import { onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
+import type { NodeItem, StageTarget } from '../api/types'
 import { useProjectContext } from '../composables/useProjectContext'
 import { useAuthStore } from '../stores/auth'
-import { addDays, dateValue, daysBetween, shortDate, weekStart } from '../utils/date'
-import { NODE_STATUS_LABELS, hasWorkItemRisk, workItemCounts } from '../utils/workItem'
+import { compareOptionalDates, daysBetween, shortDate, weekday } from '../utils/date'
+import { NODE_STATUS_LABELS, hasWorkItemRisk } from '../utils/workItem'
 import { scheduleProgress } from '../utils/progress'
-import ProgressSummary from '../components/ProgressSummary.vue'
-import BugReportDialog from '../components/BugReportDialog.vue'
+import { canManageNode, isNodeClosed } from '../utils/permissions'
+import ScheduleChart from '../components/ScheduleChart.vue'
 import WorkItemFormDialog from '../components/WorkItemFormDialog.vue'
 import TaskPlan from '../components/TaskPlan.vue'
-import { canManageNode, isNodeClosed } from '../utils/permissions'
 import StageTargetsPanel from '../components/StageTargetsPanel.vue'
 
-const route=useRoute()
-const id=Number(route.params.id)
-const router=useRouter()
-const auth=useAuthStore()
-const {project,members,businessDate,isPm,canCreateWorkItem,refresh}=useProjectContext(id)
-const targetsOpen=ref(route.query.targets==='open')
-const canManageTargets=computed(()=>isPm.value&&project.value?.status==='ACTIVE')
-const range=ref('ALL')
-const zoom=ref('WEEK')
-const scroll=ref<HTMLElement>()
-const dates = new Map<number, { open: () => void }>()
-function editDate(node:NodeItem){
-  if(canManageNode(auth.user,members.value,node)&&!isNodeClosed(node))dates.get(node.id)?.open()
-  else void router.push('/nodes/'+node.id)
+const route = useRoute()
+const id = Number(route.params.id)
+const router = useRouter()
+const auth = useAuthStore()
+const {project,members,businessDate,isPm,canCreateWorkItem,refresh,loading} = useProjectContext(id)
+const targetsOpen = computed(() => route.query.targets === 'open')
+const savingDate = ref(false)
+const planning = computed(() => savingDate.value || loading.value)
+// 请求返回前保持 TaskPlan 挂载，确保刷新使用刚写入的日期。
+onBeforeRouteUpdate(() => !savingDate.value)
+const canManageTargets = computed(() => isPm.value && project.value?.status === 'ACTIVE')
+const workDialog = ref(false)
+const allowedModules = computed(() => (project.value?.modules || []).filter(module => isPm.value || module.ownerId===auth.user?.id))
+const pmId = computed(() => members.value.find(member => member.projectRole === 'PM')?.id || 0)
+const chart = computed(() => route.query.view === 'chart')
+function switchView(toChart: boolean) {
+  void router.replace({query:{...route.query,view:toChart?'chart':undefined}})
 }
-const workDialog=ref(false)
-const bugDialog=ref(false)
-const nodes=computed(()=>[...(project.value?.modules.flatMap(module=>module.nodes||[])||[]),...(project.value?.projectWorkItems||[])])
-const groups=computed(()=>[
-  ...(project.value?.modules.map(module=>({id:module.id,name:module.name,owner:module.ownerName,nodes:module.nodes||[]}))||[]),
-  ...(project.value?.projectWorkItems?.length?[{id:0,name:'项目级工作项',owner:'跨模块事项',nodes:project.value.projectWorkItems}]:[])
+function toggleGoals(){
+  void router.replace({query:{...route.query,targets:targetsOpen.value?undefined:'open'}})
+}
+const nodes = computed(() => [
+  ...(project.value?.modules.flatMap(module => module.nodes || []) || []),
+  ...(project.value?.projectWorkItems || [])
 ])
-const progress=computed(()=>scheduleProgress(nodes.value,businessDate.value,project.value))
-function groupBehind(items:NodeItem[]){return items.filter(node=>hasWorkItemRisk(node,'overdue')).length}
-const allowedModules=computed(()=>(project.value?.modules||[]).filter(module=>isPm.value||module.ownerId===auth.user?.id))
-const pmId=computed(()=>members.value.find(member=>member.projectRole==='PM')?.id||0)
-function monthNext(value:string){const dt=new Date(dateValue(value.slice(0,7)+'-01'));dt.setUTCMonth(dt.getUTCMonth()+1);return dt.toISOString().slice(0,10)}
-const bounds=computed(()=>{
-  const today=businessDate.value
-  if(range.value==='MONTH'&&today){const start=today.slice(0,7)+'-01';return{start,end:addDays(monthNext(start),-1)}}
-  if(range.value==='FOUR'&&today){const start=weekStart(addDays(today,-7));return{start,end:addDays(start,27)}}
-  const values=[...nodes.value.flatMap(node=>[node.planStart,node.planEnd]),...(project.value?.stageTargets.map(target=>target.targetDate)||[])].filter((value):value is string=>!!value&&Number.isFinite(dateValue(value))).sort()
-  const first=values[0]||project.value?.planStart||today
-  const last=values.at(-1)||first
-  return{start:weekStart(first),end:addDays(weekStart(last),6)}
+const progress = computed(() => scheduleProgress(nodes.value,businessDate.value,project.value))
+const scope = ref('all')
+const scopes = computed(() => {
+  const {total,done,behind,blocked,unscheduled}=progress.value
+  return [
+    {key:'all',label:'全部',count:total},
+    {key:'open',label:'未交付',count:total-done},
+    {key:'overdue',label:'延期',count:behind},
+    {key:'blocked',label:'受阻',count:blocked},
+    {key:'unscheduled',label:'待排期',count:unscheduled},
+    {key:'done',label:'已交付',count:done},
+    {key:'cancelled',label:'已取消',count:nodes.value.length-total}
+  ].filter(item => item.key==='all' || (item.count && (item.key!=='open' || done)))
 })
-const dayCount=computed(()=>Math.max(1,daysBetween(bounds.value.start,bounds.value.end)+1))
-const dayWidth=computed(()=>Math.max(760/dayCount.value,dayCount.value>730?1.5:zoom.value==='MONTH'?8:26))
-const plotWidth=computed(()=>dayCount.value*dayWidth.value)
-function left(value:string){return daysBetween(bounds.value.start,value)*dayWidth.value}
-const periods=computed(()=>{
-  if(!bounds.value.start)return[]
-  const result:{start:string;end:string;label:string;x:number;width:number}[]=[]
-  const yearly=dayCount.value>730
-  const monthly=yearly||zoom.value==='MONTH'
-  let cursor=yearly?bounds.value.start.slice(0,4)+'-01-01':monthly?bounds.value.start.slice(0,7)+'-01':weekStart(bounds.value.start)
-  while(cursor<=bounds.value.end){
-    const next=yearly?String(Number(cursor.slice(0,4))+1).padStart(4,'0')+'-01-01':monthly?monthNext(cursor):addDays(cursor,7)
-    const start=cursor<bounds.value.start?bounds.value.start:cursor
-    const end=addDays(next,-1)>bounds.value.end?bounds.value.end:addDays(next,-1)
-    result.push({start,end,label:yearly?cursor.slice(0,4)+'年':monthly?cursor.slice(0,7):shortDate(start)+'—'+shortDate(end),x:left(start),width:(daysBetween(start,end)+1)*dayWidth.value})
-    cursor=next
+watch(scopes,items => { if (!items.some(item => item.key===scope.value)) scope.value='all' })
+function inScope(node:NodeItem) {
+  switch (scope.value) {
+    case 'open': return !isNodeClosed(node)
+    case 'overdue': return hasWorkItemRisk(node,'overdue')
+    case 'blocked': return hasWorkItemRisk(node,'blocked')
+    case 'unscheduled': return !node.planEnd && !isNodeClosed(node)
+    case 'done': return node.status==='DONE'
+    case 'cancelled': return node.status==='CANCELLED'
+    default: return node.status!=='CANCELLED'
   }
-  return result
+}
+type Day = {date:string; goals:StageTarget[]; tasks:NodeItem[]}
+const agenda = computed(() => {
+  const groups = new Map<string, Day>()
+  function day(date:string) {
+    let group=groups.get(date)
+    if (!group) {
+      group={date,goals:[],tasks:[]}
+      groups.set(date,group)
+    }
+    return group
+  }
+  for(const node of nodes.value) if(inScope(node)) day(node.planEnd || '').tasks.push(node)
+  if(scope.value==='all') {
+    for(const target of project.value?.stageTargets || []) day(target.targetDate).goals.push(target)
+  }
+  return Array.from(groups.values()).sort((a,b)=>compareOptionalDates(a.date,b.date)).map(group=>({
+    ...group,
+    overdue:group.tasks.filter(node=>hasWorkItemRisk(node,'overdue')).length,
+    offset:businessDate.value && group.date ? daysBetween(businessDate.value,group.date) : null
+  }))
 })
-const visibleGoals=computed(()=>(project.value?.stageTargets||[]).filter(target=>target.targetDate>=bounds.value.start&&target.targetDate<=bounds.value.end))
-const todayVisible=computed(()=>!!businessDate.value&&businessDate.value>=bounds.value.start&&businessDate.value<=bounds.value.end)
-function bar(node:NodeItem){
-  if(!node.planStart||!node.planEnd)return undefined
-  if(node.planEnd<bounds.value.start||node.planStart>bounds.value.end)return undefined
-  const start=node.planStart<bounds.value.start?bounds.value.start:node.planStart
-  const end=node.planEnd>bounds.value.end?bounds.value.end:node.planEnd
-  return{left:left(start)+'px',width:(daysBetween(start,end)+1)*dayWidth.value+'px'}
+function dayTitle(date:string){
+  if (!date) return '未设截止日'
+  return Number(date.slice(5,7))+'月'+Number(date.slice(8))+'日'
 }
-// 仅有截止日时定位到当日中心，标签可让开边界，不虚构持续时间。
-function marker(end:string){
-  const day=left(end)+dayWidth.value/2
-  const x=Math.max(0,Math.min(day-50,plotWidth.value-100))
-  return{left:x+'px','--day-position':(day-x)+'px'}
+function canPlan(node:NodeItem) {
+  return !isNodeClosed(node) && canManageNode(auth.user,members.value,node)
 }
-function scheduleText(node:NodeItem){
-  if(!node.planEnd&&node.status==='DONE')return '原计划未记录'+(node.actualEnd?' · 实际交付 '+node.actualEnd:'')
-  if(!node.planEnd&&node.status==='CANCELLED')return '计划未记录'
-  if(!node.planEnd)return node.planStart?'待排期 · 计划开始 '+node.planStart:'待排期'
-  if(!node.planStart)return '计划完成 '+node.planEnd+' · 开始日期未定'
-  return node.planStart+'—'+node.planEnd+' · 在当前范围之外'
+async function saved(node?:NodeItem,options?:{continue?:boolean}) {
+  await refresh()
+  if (!options?.continue && node?.id) void router.push('/nodes/'+node.id)
 }
-function overdueLabel(node:NodeItem){return businessDate.value&&node.planEnd?'延期 '+daysBetween(node.planEnd,businessDate.value)+' 天':'延期'}
-function hint(node:NodeItem){return node.name+' · '+(node.ownerName||'未分配')+' · '+(node.planStart?node.planStart+' 至 ':'截止 ')+node.planEnd+' · '+NODE_STATUS_LABELS[node.status]+(hasWorkItemRisk(node, 'overdue')?' · 已延期':'')+(hasWorkItemRisk(node, 'blocked')?' · 受阻':'')}
-async function locateToday(){
-  if(!businessDate.value)return
-  range.value='FOUR'
-  await nextTick()
-  scroll.value?.scrollTo({left:Math.max(0,left(businessDate.value)-180),behavior:'smooth'})
-}
-let scrolledToToday=false
-watch(()=>[scroll.value,businessDate.value],async()=>{
-  if(scrolledToToday||!scroll.value||!todayVisible.value)return
-  scrolledToToday=true
-  await nextTick()
-  if(scroll.value)scroll.value.scrollLeft=Math.max(0,left(businessDate.value)-180)
-},{immediate:true})
-async function saved(node?:NodeItem,options?:{continue?:boolean}){await refresh();if(!options?.continue&&node?.id)void router.push('/nodes/'+node.id)}
 </script>
 
 <template>
-  <div>
-    <header class="page-head"><div><h1>{{ project?.name }} · 时间线</h1></div><div class="page-actions"><el-button v-if="project" :aria-expanded="targetsOpen" @click="targetsOpen=!targetsOpen">{{targetsOpen?'收起阶段目标':canManageTargets?'管理阶段目标':'查看阶段目标'}}</el-button><el-button v-if="!auth.isViewer&&project?.status==='ACTIVE'&&nodes.some(node=>node.status!=='CANCELLED')" @click="bugDialog=true">报告 Bug</el-button><el-button v-if="canCreateWorkItem" type="primary" @click="workDialog=true">新建任务</el-button></div></header>
-    <div v-if="targetsOpen&&project" class="section-gap"><StageTargetsPanel :project="project" :can-manage="canManageTargets" @saved="refresh"/></div>
-    <ProgressSummary v-if="nodes.length" class="section-gap" :progress="progress" :project-id="id" :today="businessDate"/>
-    <section class="surface schedule-surface">
-      <div class="section-head"><div class="page-actions"><el-select v-model="range" aria-label="排期范围" style="width:130px"><el-option label="全部排期" value="ALL"/><el-option label="本月" value="MONTH"/><el-option label="近四周" value="FOUR"/></el-select><el-select v-model="zoom" aria-label="时间线刻度" style="width:120px"><el-option label="按周" value="WEEK"/><el-option label="按月" value="MONTH"/></el-select><el-button :disabled="!businessDate" @click="locateToday">定位今天</el-button></div><div class="schedule-legend"><span><i class="not-started"/>未开始</span><span><i class="in-progress"/>进行中</span><span><i class="done"/>已交付</span><span><i class="overdue"/>已延期</span><span class="warning">临近</span><span class="purple">受阻</span></div></div>
-      <p v-if="dayCount>730" class="muted">排期超过两年，刻度自动按年显示；可切换本月或近四周查看细节。</p>
-      <div v-if="bounds.start" ref="scroll" class="schedule-scroll" tabindex="0" aria-label="项目排期，可横向滚动">
-        <div class="schedule-grid" :style="{'--plot-width':plotWidth+'px','--day-width':dayWidth+'px',width:(260+plotWidth)+'px'}">
-          <div class="schedule-line schedule-header"><div class="schedule-fixed schedule-column-head"><strong>任务 / 负责人</strong><span>截止日</span></div><div class="schedule-track"><div v-for="period in periods" :key="period.start" class="schedule-period" :style="{left:period.x+'px',width:period.width+'px'}">{{period.label}}</div></div></div>
-          <div class="schedule-line schedule-goals" :style="{height:Math.max(70,visibleGoals.length*34+18)+'px'}"><div class="schedule-fixed"><strong>项目阶段目标</strong><small>{{bounds.start}} 至 {{bounds.end}}</small></div><div class="schedule-track"><div v-if="todayVisible" class="today-line" :style="{left:left(businessDate)+'px'}"><span>今天 {{shortDate(businessDate)}}</span></div><div v-for="(goal,index) in visibleGoals" :key="goal.id" class="goal-marker" :style="{left:left(goal.targetDate)+'px',top:(index*34+22)+'px'}"><span class="goal-symbol" aria-hidden="true">◆</span><el-tooltip :content="goal.targetDate+' · '+goal.name+(goal.progress!=null?' · 达成'+goal.progress+'%':'')"><span class="goal-caption" :class="{before:left(goal.targetDate)>plotWidth-240}">{{goal.name}} · {{shortDate(goal.targetDate)}}<template v-if="goal.progress!=null"> · {{goal.progress}}%</template></span></el-tooltip></div><span v-if="!visibleGoals.length" class="outside-range">此范围内没有阶段目标</span></div></div>
-          <template v-for="group in groups" :key="group.id">
-            <div class="schedule-group"><div class="schedule-fixed"><RouterLink v-if="group.id" :to="'/projects/'+id+'/modules/'+group.id">{{group.name}}</RouterLink><strong v-else>{{group.name}}</strong><small class="group-progress"><template v-if="group.nodes.length">已交付 {{workItemCounts(group.nodes).done}}/{{workItemCounts(group.nodes).total}}</template><template v-else>尚未拆分</template><b v-if="groupBehind(group.nodes)" class="danger"> · 延期 {{groupBehind(group.nodes)}}</b></small></div></div>
-            <div v-for="node in group.nodes" :key="node.id" class="schedule-line schedule-work-item">
-              <div class="schedule-fixed schedule-node-label">
-                <RouterLink :to="'/nodes/'+node.id">
-                  {{ node.name }}
-                  <small>{{ node.ownerName || '未分配' }} · {{ NODE_STATUS_LABELS[node.status] }}</small>
-                  <small v-if="hasWorkItemRisk(node,'overdue') || hasWorkItemRisk(node,'near') || hasWorkItemRisk(node,'blocked')" class="risk-labels">
-                    <span v-if="hasWorkItemRisk(node,'overdue')" class="danger">已延期</span>
-                    <span v-if="hasWorkItemRisk(node,'near')" class="warning">临近</span>
-                    <span v-if="hasWorkItemRisk(node,'blocked')" class="purple">受阻</span>
-                  </small>
-                  <small v-if="node.deliverableTotal">资料 {{node.deliverableProvided||0}}/{{node.deliverableTotal}}</small>
-                </RouterLink>
-                <TaskPlan :ref="el=>{ if(el) dates.set(node.id,el as InstanceType<typeof TaskPlan>); else dates.delete(node.id) }" :node="node" :members="members" field="date" @changed="refresh" />
-              </div>
-              <div class="schedule-track">
-                <div v-if="todayVisible" class="today-line" :style="{left:left(businessDate)+'px'}"/>
-                <el-tooltip v-if="bar(node)" :content="hint(node)" placement="top">
-                  <button class="date-bar" :class="[node.status.toLowerCase().replaceAll('_','-'),{overdue:hasWorkItemRisk(node,'overdue')}]" :style="bar(node)" :aria-label="hint(node)" @click="editDate(node)">
-                    <span>{{shortDate(node.planStart)}}—{{shortDate(node.planEnd)}}</span>
-                    <span v-if="hasWorkItemRisk(node, 'overdue')" class="bar-risk">{{overdueLabel(node)}}</span>
-                    <span v-if="hasWorkItemRisk(node, 'near')" class="bar-risk">临近</span>
-                    <span v-if="hasWorkItemRisk(node, 'blocked')" class="bar-risk">受阻</span>
-                  </button>
-                </el-tooltip>
-                <button v-else-if="node.planEnd && !node.planStart && node.planEnd>=bounds.start && node.planEnd<=bounds.end" class="deadline-marker" :class="{overdue:hasWorkItemRisk(node,'overdue')}" :style="marker(node.planEnd)" :aria-label="hint(node)" @click="editDate(node)">
-                  截止 {{ shortDate(node.planEnd) }}
-                </button>
-                <button v-else class="outside-range" @click="editDate(node)">{{scheduleText(node)}}</button>
+  <div v-if="project" class="schedule">
+    <header class="schedule-title">
+      <h1>任务排期</h1>
+      <div class="schedule-actions">
+        <button class="goals" :disabled="planning" :aria-expanded="targetsOpen" @click="toggleGoals">{{targetsOpen ? '收起阶段目标' : '阶段目标'}}</button>
+        <el-button v-if="canCreateWorkItem" :disabled="planning" type="primary" @click="workDialog=true">新建任务</el-button>
+      </div>
+    </header>
+    <div v-if="targetsOpen" class="targets"><StageTargetsPanel :project="project" :can-manage="canManageTargets" @saved="refresh"/></div>
+    <div class="schedule-toolbar">
+      <div class="view-switch" role="group" aria-label="时间线视图">
+        <button :disabled="planning" :aria-pressed="!chart" @click="switchView(false)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4m8-4v4m-9 7h2m3 0h2m-7 3h2"/></svg>
+          按截止日
+        </button>
+        <button :disabled="planning" :aria-pressed="chart" @click="switchView(true)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3v18h17M8 6h6m-3 5h9m-6 5h4" /></svg>
+          排期图
+        </button>
+      </div>
+      <div v-if="!chart && nodes.length" class="scope" role="group" aria-label="排期筛选">
+        <button v-for="item in scopes" :key="item.key" :disabled="planning" :aria-pressed="scope===item.key" @click="scope=item.key">
+          {{item.label}} <b :class="{danger:item.key==='overdue',purple:item.key==='blocked'}">{{item.count}}</b>
+        </button>
+      </div>
+      <div v-else-if="chart && nodes.length" class="chart-progress" role="region" aria-label="项目进度">
+        <span>已交付 {{progress.done}} / {{progress.total}}</span>
+        <RouterLink v-if="progress.behind" class="danger" :to="'/projects/'+id+'/work-items?risk=overdue'">延期 {{progress.behind}} 项 →</RouterLink>
+      </div>
+    </div>
+    <ScheduleChart v-if="chart && (nodes.length || project.stageTargets.length)" :project="project" :business-date="businessDate" :members="members" :disabled="planning" @busy="savingDate=$event" @changed="refresh"/>
+    <section v-else-if="agenda.length" class="surface agenda" aria-label="按截止日排列的任务">
+      <article v-for="group in agenda" :key="group.date" class="date-group" :class="{late:group.overdue, today:group.offset===0}">
+        <div class="axis">
+          <span v-if="group.date" class="weekday">{{group.date.slice(0,4)}} 年 · {{weekday(group.date)}}</span>
+          <h2>{{dayTitle(group.date)}}</h2>
+          <span v-if="group.overdue" class="date-flag danger">{{group.offset!=null && group.offset<0 ? '延期 '+(-group.offset)+' 天' : '已延期'}}</span>
+          <span v-else-if="group.offset===0" class="date-flag">今天</span>
+          <span v-else-if="group.offset===1" class="date-flag">明天</span>
+        </div>
+        <div class="day-content">
+          <RouterLink v-for="goal in group.goals" :key="'goal'+goal.id" :to="'/projects/'+id+'/settings?tab=targets'" class="day-goal">
+            <span>◆ 阶段目标</span> {{goal.name}} <b v-if="goal.progress!=null">{{goal.progress}}%</b>
+          </RouterLink>
+          <div v-for="node in group.tasks" :key="node.id" class="agenda-task">
+            <div class="task-title">
+              <RouterLink class="task-name" :to="'/nodes/'+node.id">{{node.name}}</RouterLink>
+              <div v-if="node.moduleId || node.planStart && node.planStart!==node.planEnd || node.deliverableTotal || node.actualEnd" class="task-info">
+                <RouterLink v-if="node.moduleId" :to="'/projects/'+id+'/modules/'+node.moduleId">{{node.moduleName}}</RouterLink>
+                <span v-if="node.planStart && node.planStart!==node.planEnd">{{shortDate(node.planStart)}} 开始</span>
+                <span v-if="node.actualEnd">{{node.actualEnd}} 交付</span>
+                <span v-if="node.deliverableTotal">资料 {{node.deliverableProvided || 0}}/{{node.deliverableTotal}}</span>
               </div>
             </div>
-            <div v-if="!group.nodes.length" class="schedule-line"><div class="schedule-fixed muted">尚无工作项</div><div class="schedule-track"><span class="outside-range">在该功能模块中建立首项交付</span></div></div>
-          </template>
+            <div class="assignee"><span v-if="node.ownerName" aria-hidden="true">{{node.ownerName.slice(0,1)}}</span>{{node.ownerName || '未分配'}}</div>
+            <div class="status">
+              <span class="state" :class="node.status">{{NODE_STATUS_LABELS[node.status]}}</span>
+              <span v-if="hasWorkItemRisk(node,'overdue') && (group.overdue!==group.tasks.length || group.goals.length)" class="danger">已延期</span>
+              <span v-if="hasWorkItemRisk(node,'near') && group.offset!==0 && group.offset!==1" class="warning">即将到期</span>
+              <span v-if="hasWorkItemRisk(node,'blocked')" class="purple">受阻</span>
+            </div>
+            <div v-if="canPlan(node)" class="reschedule"><TaskPlan :node="node" :members="members" field="date" date-action :disabled="planning" @busy="savingDate=$event" @changed="refresh"/></div>
+          </div>
         </div>
-      </div>
-      <div v-if="!nodes.length" class="empty"><h2>还没有安排交付工作</h2><p>先建立工作项，再查看每项工作的排期。</p><el-button v-if="canCreateWorkItem" type="primary" @click="workDialog=true">建立首个工作项</el-button><RouterLink :to="'/projects/'+id+'/overview'"><el-button>返回项目概览</el-button></RouterLink></div>
-
+      </article>
     </section>
-    <BugReportDialog v-model="bugDialog" :project-id="id" @saved="refresh"/>
-    <WorkItemFormDialog v-model="workDialog" :project-id="id" :members="members" :modules="allowedModules" :can-create-project-level="isPm" :business-date="businessDate" :default-owner-id="pmId" :default-plan-start="project?.planStart" @saved="saved"/>
+    <section v-else class="surface empty">
+      <h2>{{nodes.length ? '当前没有符合条件的任务' : '还没有任务排期'}}</h2>
+      <el-button v-if="nodes.length" @click="scope=scope==='all'?'cancelled':'all'">{{scope==='all'?'查看已取消任务':'查看全部任务'}}</el-button>
+      <p v-else-if="canCreateWorkItem">新建任务并选好截止日，任务就会按日期排在这里。</p>
+    </section>
+    <WorkItemFormDialog v-model="workDialog" :project-id="id" :members="members" :modules="allowedModules" :can-create-project-level="isPm" :business-date="businessDate" :default-owner-id="pmId" :default-plan-start="project.planStart" @saved="saved"/>
   </div>
 </template>
 
 <style scoped>
-.schedule-surface{padding:20px}.schedule-scroll{overflow:auto;max-height:72vh;border:1px solid var(--line);border-radius:7px}
-.schedule-line{display:grid;grid-template-columns:260px var(--plot-width);min-height:68px;border-bottom:1px solid var(--line)}
-.schedule-fixed{position:sticky;left:0;z-index:2;background:#fff;min-width:0;padding:16px 12px;border-right:1px solid var(--line)}
-.schedule-fixed small{display:block;color:var(--muted);font-size:11px;margin-top:6px}.schedule-node-label,.schedule-column-head{display:grid;grid-template-columns:minmax(0,1fr) 128px;gap:8px;align-items:center;font-size:13px}
-.schedule-node-label{--el-date-editor-width:100%}.schedule-node-label>a{overflow-wrap:anywhere;font-weight:500}.schedule-node-label>a:hover,.schedule-group a:hover{color:var(--blue)}.schedule-node-label>span{font-size:12px;white-space:nowrap}
-.schedule-track{position:relative;background-image:linear-gradient(90deg,#f1f3f7 1px,transparent 1px);background-size:var(--day-width) 100%;min-width:0}
-.schedule-header{position:sticky;top:0;z-index:5;background:#f6f8fc;min-height:52px}.schedule-header .schedule-fixed{background:#f6f8fc}
-.schedule-period{position:absolute;top:0;bottom:0;display:flex;align-items:center;justify-content:center;border-left:1px solid var(--line);font-size:12px;color:#52617b;overflow:hidden;white-space:nowrap}
-.schedule-group{background:#edf2fa;min-height:40px;display:flex}.schedule-group .schedule-fixed{background:#edf2fa;width:260px;padding:10px 12px;font-size:13px}
-.date-bar{position:absolute;top:17px;height:35px;border:0;border-radius:5px;background:var(--blue);color:#fff;display:flex;gap:6px;align-items:center;justify-content:center;cursor:pointer;font-size:12px;padding:0 6px;overflow:hidden;white-space:nowrap;min-width:0}
-.date-bar>span:first-child{overflow:hidden;text-overflow:ellipsis;min-width:0}.date-bar.not-started{background:#b5bfce;color:#243852}.date-bar.done{background:#218262}.date-bar.cancelled{background:#dae0e8;color:#56627a}
-.date-bar.overdue{background:var(--danger);color:#fff}.schedule-legend .overdue{background:var(--danger)}
-.schedule-group .schedule-fixed{display:flex;justify-content:space-between;gap:8px;align-items:center}.group-progress{margin:0!important;white-space:nowrap}.section-gap{margin-bottom:22px}
-.bar-risk{font-size:11px;background:rgba(255,255,255,.95);color:#8c3d57;padding:1px 4px;border-radius:3px}
-.today-line{position:absolute;top:0;bottom:0;border-left:1px dashed var(--blue);pointer-events:none;z-index:1}.today-line>span{position:absolute;top:0;left:0;transform:translateX(-50%);background:var(--blue);color:#fff;font-size:11px;padding:1px 6px;border-radius:12px;white-space:nowrap}
-.goal-marker{position:absolute;z-index:2;color:var(--blue);font-size:12px}.goal-symbol{position:absolute;left:-5px;top:0}.goal-caption{margin-left:10px;white-space:nowrap;display:block;max-width:235px;overflow:hidden;text-overflow:ellipsis}.goal-caption.before{margin-left:0;transform:translateX(calc(-100% - 10px))}
-.risk-labels span+span{margin-left:5px}
-.deadline-marker{position:absolute;top:12px;height:44px;width:100px;border:0;cursor:pointer;font-size:12px;background:transparent;color:var(--blue);font-weight:600}
-.deadline-marker::before{content:"";position:absolute;top:0;left:var(--day-position);width:8px;height:8px;background:currentColor;transform:translateX(-50%) rotate(45deg)}
-.deadline-marker.overdue{color:var(--danger)}
-.deadline-marker:hover,button.outside-range:hover{text-decoration:underline}
-button.outside-range{border:0;background:transparent;cursor:pointer;padding:0;min-height:44px;top:12px}
-.outside-range{position:absolute;left:14px;top:24px;font-size:12px;color:var(--muted)}
-.schedule-legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12px}.schedule-legend>span{display:flex;gap:5px;align-items:center}.schedule-legend i{height:10px;width:10px;display:inline-block;border-radius:50%;background:#b5bfce}.schedule-legend .in-progress{background:var(--blue)}.schedule-legend .done{background:#218262}
-
-@media(max-width:600px){.schedule-line{grid-template-columns:178px var(--plot-width)}.schedule-group .schedule-fixed{width:178px;flex-wrap:wrap}.schedule-node-label,.schedule-column-head{grid-template-columns:1fr}.schedule-column-head span{display:none}.schedule-surface{padding:12px}.schedule-scroll{max-height:65vh}}
+.schedule-title,.schedule-actions,.schedule-toolbar,.view-switch,.view-switch button,.scope,.chart-progress,.assignee,.status,.state,.task-info,.day-goal{display:flex;align-items:center}
+.schedule-title,.schedule-toolbar{justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:18px}
+.schedule-title h1{margin:0;font-size:25px;letter-spacing:-.02em}
+.schedule-actions{gap:12px}
+.targets{margin-bottom:20px}
+.schedule :is(.schedule-title,.schedule-toolbar) button:not(.el-button){color:#43546e;font:inherit;font-size:14px;cursor:pointer;background:none;border:0;border-radius:6px;min-height:34px}
+.schedule .schedule-title button.goals{color:var(--blue)}
+.schedule .schedule-toolbar button:disabled{cursor:wait;opacity:.7}
+.schedule-toolbar{gap:8px}
+.view-switch{padding:3px;background:#e6ebf4;border-radius:9px;gap:2px}
+.view-switch button{gap:7px;padding:0 14px}
+.view-switch svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.schedule .schedule-toolbar .view-switch button[aria-pressed=true]{color:#174ebb;background:white;box-shadow:0 1px 4px #1732651c;font-weight:600}
+.scope,.chart-progress{flex-wrap:wrap;gap:4px;font-size:14px}
+.schedule .scope button{padding:0 12px}
+.schedule .schedule-toolbar .scope button:hover,.schedule .schedule-toolbar .scope button[aria-pressed=true]{background:#e5edff;color:#174ebb}
+.scope b{margin-left:2px}
+.chart-progress{gap:16px}
+.agenda{padding:0 26px;overflow-wrap:anywhere}
+.date-group{display:grid;grid-template-columns:155px minmax(0,1fr);gap:32px;position:relative}
+.date-group+.date-group{border-top:1px solid var(--line)}
+.axis{position:relative;padding:25px 10px 25px 26px;display:flex;align-items:flex-start;flex-direction:column;gap:6px}
+.axis::before,.axis::after{content:"";position:absolute}
+.axis::before{background:#d9e3f2;width:2px;left:5px;inset-block:0}
+.date-group:first-child .axis::before{top:54px}
+.date-group:last-child .axis::before{bottom:21px}
+.axis::after{width:12px;height:12px;box-sizing:border-box;top:54px;left:0;border-radius:50%;border:3px solid white;background:#537bc7;box-shadow:0 0 0 1px #a4bce9}
+.late .axis::after{background:#d6394c;box-shadow:0 0 0 1px #f3a3b0}
+.weekday{color:#566983;font-size:13px}
+.axis h2{font-size:21px;line-height:1.25;margin:0;font-weight:650}
+.date-flag{background:#eef4ff;color:#2058c7;border-radius:5px;padding:4px 7px;font-size:13px;font-weight:550}
+.date-flag.danger{background:#fff0f1;color:#bb263a}
+.day-content{min-width:0;padding:11px 0;align-self:center}
+.day-goal{color:#204eaf;gap:14px;font-size:15px;background:#edf3ff;padding:12px;border-radius:7px}
+.day-goal span{font-size:13px;white-space:nowrap}
+.day-goal b{margin-left:auto}
+.day-goal+.day-goal{margin-top:6px}
+.agenda-task{display:grid;grid-template-columns:minmax(0,1fr) minmax(105px,.37fr) minmax(98px,.34fr) 96px;align-items:center;gap:16px;min-height:87px;padding:18px 0}
+.agenda-task+.agenda-task{border-top:1px solid #e7ecf4}
+.task-name{font-size:17px;font-weight:600;line-height:1.5}
+.task-info{flex-wrap:wrap;gap:4px 14px;font-size:13px;color:#526682;margin-top:4px}
+.task-title a:hover{text-decoration:underline;color:var(--blue)}
+.assignee{font-size:14px;gap:8px;color:#40526d}
+.assignee span{flex:none;display:grid;place-items:center;border-radius:50%;color:#38588a;background:#eaf0fc;width:30px;height:30px;font-size:13px}
+.status{flex-wrap:wrap;gap:6px 10px;font-size:13px;font-weight:500}
+.state{white-space:nowrap;color:#52617a;gap:7px;font-size:14px}
+.state::before{content:"";height:8px;width:8px;border-radius:50%;background:#99a7bd}
+.state.IN_PROGRESS{color:#1d59d2}
+.state.DONE{color:#127556}
+.state.IN_PROGRESS::before,.state.DONE::before{background:currentColor}
+.reschedule{justify-self:end;text-align:right;max-width:158px;min-width:0;width:max-content}
+.reschedule:has(.el-date-editor){width:158px;z-index:1;background:white}
+@media(min-width:721px){.agenda-task:has(.el-date-editor){grid-template-columns:minmax(0,1fr) minmax(78px,.37fr) minmax(74px,.34fr) 158px}}
+@media(max-width:980px){
+  .agenda{padding:0 18px}.date-group{grid-template-columns:126px minmax(0,1fr);gap:18px}
+  .agenda-task{gap:10px;grid-template-columns:minmax(0,1fr) 98px 80px 76px}
+}
+@media(max-width:720px){
+  .schedule-title h1{font-size:22px}
+  .schedule-title,.schedule-toolbar{margin-bottom:12px}
+  .schedule-actions{gap:4px}
+  .schedule-actions .el-button{padding:0 10px}
+  .schedule :is(.schedule-title,.schedule-toolbar) button:not(.el-button),.schedule-actions .el-button{min-height:44px}
+  .view-switch{width:100%}.view-switch button{flex:1;justify-content:center}
+  .schedule .scope button{padding:0 8px}
+  .date-group{grid-template-columns:minmax(0,1fr);gap:0}
+  .agenda{padding:0 15px}
+  .axis{flex-direction:row;flex-wrap:wrap;align-items:center;padding:16px 0 6px;gap:6px 10px}
+  .axis::before,.axis::after{display:none}
+  .axis h2{order:-1;font-size:18px}
+  .date-flag{margin-left:auto}
+  .day-content{padding:6px 0}
+  .agenda-task{grid-template-columns:minmax(0,1fr) auto auto;gap:6px 12px;min-height:0;padding:12px 0}
+  .task-title{grid-column:1/-1}
+  .task-name{font-size:16px}
+  .status{max-width:100px}
+  .reschedule{grid-column:3}
+  .agenda-task:has(.el-date-editor) .reschedule{grid-column:1/-1}
+  .agenda-task:has(.el-date-editor) .status{grid-column:2/-1}
+  .assignee span{width:25px;height:25px}
+}
+@media(max-width:400px){
+  .axis .weekday{font-size:12px}
+  .agenda-task{gap:6px}.assignee span{display:none}
+  .schedule-actions .el-button{padding:0 8px}
+}
 </style>
