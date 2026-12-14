@@ -148,11 +148,9 @@ async function created(node: NodeItem) {
 }
 watch(filters, () => { justCreated.value = undefined })
 function onHeadAction(action: string) {
-  if (action === 'modules') router.push(`/projects/${id}/modules`)
-  else if (action === 'bug') bugDialog.value = true
+  if (action === 'bug') bugDialog.value = true
   else if (action === 'new') createWork()
-  else if (action === 'module') moduleDialog.value = true
-  else openBatch()
+  else if (action === 'batch') openBatch()
 }
 
 const allowedTargets = computed(() => {
@@ -457,16 +455,15 @@ onBeforeRouteLeave(() => { saveState() })
           </button>
         </div>
         <div class="tools">
-          <el-button :type="grouped ? 'primary' : undefined" plain :aria-pressed="grouped" @click="grouped=!grouped;clearCollapsed()">按模块</el-button>
+          <el-button :type="grouped ? 'primary' : undefined" plain :aria-pressed="grouped" @click="grouped=!grouped;clearCollapsed()">按模块分组</el-button>
+          <RouterLink v-if="grouped" class="group-link" :to="`/projects/${id}/modules`">{{isPm && active ? '管理分组' : '查看分组'}}</RouterLink>
           <el-button :aria-expanded="filtersOpen" @click="filtersOpen=!filtersOpen">筛选{{ advanced ? ' · '+filteredNodes.length : '' }}</el-button>
-          <el-dropdown trigger="click" @command="onHeadAction">
+          <el-dropdown v-if="canCreateWorkItem || canQuickCreate || canReportBug" trigger="click" @command="onHeadAction">
             <el-button>更多操作</el-button>
             <template #dropdown><el-dropdown-menu>
               <el-dropdown-item v-if="canCreateWorkItem" command="new">新建任务（详细）</el-dropdown-item>
               <el-dropdown-item v-if="canQuickCreate" command="batch">批量录入</el-dropdown-item>
               <el-dropdown-item v-if="canReportBug" command="bug">报告 Bug</el-dropdown-item>
-              <el-dropdown-item v-if="isPm && active" command="module">新建模块</el-dropdown-item>
-              <el-dropdown-item command="modules">查看功能模块</el-dropdown-item>
             </el-dropdown-menu></template>
           </el-dropdown>
         </div>
@@ -620,6 +617,7 @@ onBeforeRouteLeave(() => { saveState() })
 <style scoped>
 .work-toolbar,.tools,.work-summary,.filters-panel,.group-cell,.bulk-bar,.list-tools,.name-cell,.active-filters{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .work-toolbar{justify-content:space-between;margin-bottom:14px}
+.group-link{color:var(--blue);font-size:14px;line-height:36px;padding:0 4px}
 .tools .el-button+.el-button,.bulk-bar .el-button+.el-button{margin-left:0}
 .work-summary{gap:4px}
 .work-summary button,.group-toggle{font:inherit;background:none;cursor:pointer;border:0;border-radius:7px;padding:7px 10px;color:#445672}

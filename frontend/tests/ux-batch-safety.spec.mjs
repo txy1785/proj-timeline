@@ -167,7 +167,7 @@ test('批量选择只作用于可见行：筛选或折叠后自动清除不可�
   await expect(page.getByText('已选 1 项')).toBeVisible()
   await expect(row(page, '原功能工作项').locator('.el-checkbox')).not.toHaveClass(/is-checked/)
 
-  await page.getByRole('button', { name: '按模块', exact: true }).click()
+  await page.getByRole('button', { name: '按模块分组', exact: true }).click()
   await page.locator('tbody').filter({ hasText: '订单与支付' }).locator('.group-toggle').click()
   await expect(row(page, '订单接口开发')).toHaveCount(0)
   await expect(page.locator('.bulk-bar')).toHaveCount(0)

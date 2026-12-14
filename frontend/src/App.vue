@@ -26,17 +26,13 @@ const isPm = computed(() => isProjectManager(auth.user, context.members))
 const roleLabel = computed(() => auth.isAdmin ? '管理员' : auth.isViewer ? '只读观察者' : '项目成员')
 const primaryTabs = [
   { key: 'work-items', label: '任务清单' },
-  { key: 'timeline', label: '时间线' }, { key: 'docs', label: '资料' }
+  { key: 'timeline', label: '时间线' },
+  { key: 'docs', label: '资料' },
+  { key: 'reports', label: '每周进展' }
 ]
-const moreTabs = [{ key: 'modules', label: '模块' }, { key: 'reports', label: '周报' }, { key: 'settings', label: '设置' }]
-const moreActive = computed(() => activeTab('reports') || activeTab('settings'))
 function activeTab(key: string) {
-  if (key === 'modules') return route.path.includes('/modules')
   if (key === 'work-items') return !!route.meta.nodeParam || route.path.endsWith('/overview') || route.path.endsWith('/work-items') || route.path.includes('/modules')
   return route.path.endsWith('/' + key)
-}
-function openMoreTab(key: string) {
-  if (project.value) void router.push(`/projects/${project.value.id}/${key}`)
 }
 async function resolveProject() {
   const version = ++navigationVersion
@@ -100,14 +96,10 @@ async function retry() { context.reset(); await resolveProject() }
       <el-alert v-if="app.error" :title="`业务日期与通知读取失败：${app.error}`" type="warning" :closable="false" show-icon><el-button link @click="app.refresh">重新读取</el-button></el-alert>
       <nav v-if="project" class="project-tabs" aria-label="当前项目">
         <RouterLink v-for="tab in primaryTabs" :key="tab.key" :to="`/projects/${project.id}/${tab.key}`" :class="{selected:activeTab(tab.key)}" :aria-current="activeTab(tab.key)?'page':undefined">{{tab.label}}</RouterLink>
-        <el-dropdown trigger="click" @command="openMoreTab">
-          <button type="button" class="more-trigger" :class="{selected:moreActive}">更多</button>
-          <template #dropdown>
-            <el-dropdown-menu>
-              <el-dropdown-item v-for="tab in moreTabs" :key="tab.key" :command="tab.key" :class="{selected:activeTab(tab.key)}" :aria-current="activeTab(tab.key)?'page':undefined">{{tab.label}}</el-dropdown-item>
-            </el-dropdown-menu>
-          </template>
-        </el-dropdown>
+        <RouterLink class="project-settings" :to="`/projects/${project.id}/settings`" :class="{selected:activeTab('settings')}" :aria-current="activeTab('settings')?'page':undefined">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.4"/><circle cx="15" cy="17" r="2.4"/></svg>
+          {{ isPm ? '成员与设置' : '项目信息' }}
+        </RouterLink>
       </nav>
       <el-alert v-if="project&&context.error" :title="`项目刷新失败：${context.error}`" type="warning" :closable="false"><el-button link @click="context.load(project.id,true)">重试刷新</el-button></el-alert>
       <el-alert v-if="project?.status==='ARCHIVED'" class="archive-banner" title="项目已归档，当前为只读历史" type="info" :closable="false"><RouterLink v-if="isPm" :to="`/projects/${project.id}/settings`">前往设置恢复项目</RouterLink></el-alert>
@@ -120,7 +112,8 @@ async function retry() { context.reset(); await resolveProject() }
 
 <style scoped>
 .menu-button { display: none; }
-.more-trigger { font: inherit; color: inherit; background: transparent; border: 0; padding: 0 12px; min-height: 36px; cursor: pointer; }
+.project-settings{margin-left:auto;display:flex;align-items:center;gap:6px}
+.project-settings svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round}
 .drawer-nav { display: flex; flex-direction: column; gap: 4px; }
 .drawer-nav a { display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding: 0 12px; border-radius: 6px; color: inherit; text-decoration: none; }
 .drawer-nav a.router-link-active { font-weight: 600; background: var(--el-fill-color-light); }
@@ -136,9 +129,9 @@ async function retry() { context.reset(); await resolveProject() }
   .menu-button { display: inline-flex; min-height: 44px; min-width: 44px; }
   .topbar-crumbs { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .topbar-crumbs a { display: inline-flex; align-items: center; min-height: 44px; }
-  .project-tabs { display: flex; gap: 2px; overflow-x: visible; }
-  .project-tabs > a, .project-tabs > .el-dropdown { flex: 1 1 0; min-width: 0; }
-  .project-tabs > a, .more-trigger { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 44px; padding: 0 4px; font-size: 14px; white-space: nowrap; }
+  .project-tabs { justify-content:space-between; gap:0; overflow:visible; }
+  .project-tabs > a { display:flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;padding:0 2px;font-size:clamp(12px,3.7vw,14px);margin:0; }
+  .project-settings svg{display:none}
   .archive-banner a { display: inline-flex; align-items: center; min-height: 44px; }
 }
 </style>

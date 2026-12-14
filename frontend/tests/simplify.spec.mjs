@@ -67,7 +67,7 @@ test('清单和时间线均可两次点击改期，换人仅提交负责人',asy
   await row(page).locator('.owner-cell .el-select').click()
   await page.getByRole('option',{name:'钱工'}).click()
   await expect(row(page).locator('.owner-cell')).toContainText('钱工')
-  await page.goto('/projects/1/timeline')
+  await page.goto('/projects/1/timeline?view=chart')
   await page.locator('.schedule-work-item').filter({hasText:'订单接口开发'}).locator('.date-bar').click()
   await day(page,'30').click()
   await expect.poll(()=>puts).toEqual([
@@ -75,7 +75,7 @@ test('清单和时间线均可两次点击改期，换人仅提交负责人',asy
     {expectedStatus:'IN_PROGRESS',ownerId:6},
     {expectedStatus:'IN_PROGRESS',planEnd:'2026-10-30'}
   ])
-  await expect(page).toHaveURL('/projects/1/timeline')
+  await expect(page).toHaveURL('/projects/1/timeline?view=chart')
 })
 
 test('进展和受阻只发一次，列表展示最新一句，手机可直接操作',async({page})=>{
@@ -210,9 +210,9 @@ test('无开始日保留截止标记，未排期仍显示受阻，详情直接�
   const {task,puts}=await setup(page)
   task.planStart=null
   task.flags.blocked=true
-  await page.goto('/projects/1/timeline')
+  await page.goto('/projects/1/timeline?view=chart')
   const line=page.locator('.schedule-work-item').filter({hasText:task.name})
-  await expect(line.locator('.schedule-fixed')).toContainText('已延期')
+  await expect(line.locator('.schedule-fixed')).toContainText('延期 1 天')
   await expect(line.locator('.schedule-fixed')).toContainText('受阻')
   await line.locator('.deadline-marker').click()
   await day(page,'29').click()

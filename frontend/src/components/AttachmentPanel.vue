@@ -19,6 +19,7 @@ const props = withDefaults(defineProps<{
   hint?: string
   title?: string
   embedded?: boolean
+  actionsOnly?: boolean
 }>(), { archived: false, showCategoryNav: true, hint: '', title: '附件', embedded: false })
 const emit = defineEmits<{ changed: [] }>()
 
@@ -44,9 +45,11 @@ const navGroupCategories = (group: string) => navCategories.value.filter(item =>
 const visibleFiles = computed(() => activeCode.value ? files.value.filter(item => item.category === activeCode.value) : files.value)
 const canUpload = computed(() => props.canManage && !props.archived)
 const activeName = computed(() => ownCategories.value.find(item => item.code === activeCode.value)?.name || '全部文件')
-const canDeleteRow = (row: Attachment) => !auth.isViewer && !props.archived && (props.canManage || row.uploaderId === auth.user?.id)
+const canDeleteRow = (row: Attachment) => row.ownerType === props.ownerType && row.ownerId === props.ownerId
+  && !auth.isViewer && !props.archived && (props.canManage || row.uploaderId === auth.user?.id)
 
 async function load() {
+  if (props.actionsOnly) return
   loading.value = true
   try {
     files.value = await api<Attachment[]>('GET', '/attachments', undefined, { ownerType: props.ownerType, ownerId: props.ownerId })
@@ -74,6 +77,7 @@ function loadCategories() {
 function pickCategory(code: string) { activeCode.value = activeCode.value === code ? '' : code }
 
 async function openUpload() {
+  if (!canUpload.value) return
   Object.assign(form, { code: activeCode.value, title: '', remark: '', fileName: '', raw: null })
   dialog.value = true
   await loadCategories()
@@ -96,6 +100,7 @@ function onPick(file: UploadFile) {
 }
 
 async function submit() {
+  if (!canUpload.value || uploading.value) return
   if (!form.code) { ElMessage.warning('请选择文档分类'); return }
   if (!form.raw) { ElMessage.warning('请选择要上传的文件'); return }
   if (form.raw.size > MAX_ATTACHMENT_BYTES) { ElMessage.warning('单个文件不能超过 50MB'); return }
@@ -130,6 +135,7 @@ async function save(row: Attachment) {
 }
 
 async function remove(row: Attachment) {
+  if (!canDeleteRow(row)) return
   try {
     await ElMessageBox.confirm(`确定删除「${row.title}」？删除后不再显示在列表中。`, '删除文件', { type: 'warning' })  } catch { return }
   try {
@@ -145,15 +151,16 @@ async function remove(row: Attachment) {
 const size = formatBytes
 
 onMounted(() => {
+  if (props.actionsOnly) return
   void load()
   if (props.showCategoryNav || props.canManage) void loadCategories()
 })
 
-defineExpose({ openUpload, reload: load })
+defineExpose({ openUpload, reload: load, remove, canDeleteRow })
 </script>
 
 <template>
-  <div v-loading="loading" class="attachment-panel">
+  <div v-if="!actionsOnly" v-loading="loading" class="attachment-panel">
     <div class="attachment-head">
       <div>
         <h2>{{ title }}</h2>
@@ -202,7 +209,10 @@ defineExpose({ openUpload, reload: load })
       </div>
     </div>
 
-    <el-dialog v-model="dialog" title="上传文件" width="560" :close-on-click-modal="!uploading" :close-on-press-escape="!uploading" :show-close="!uploading" :before-close="guardClose">
+    <AttachmentPreview v-model="previewOpen" :attachment="previewItem" />
+  </div>
+
+    <el-dialog v-model="dialog" title="上传文件" width="min(560px, calc(100vw - 24px))" :close-on-click-modal="!uploading" :close-on-press-escape="!uploading" :show-close="!uploading" :before-close="guardClose">
       <el-form label-position="top">
         <el-form-item label="文档分类" required>
           <el-select v-model="form.code" style="width:100%" filterable>
@@ -230,8 +240,6 @@ defineExpose({ openUpload, reload: load })
       </template>
     </el-dialog>
 
-    <AttachmentPreview v-model="previewOpen" :attachment="previewItem" />
-  </div>
 </template>
 
 <style scoped>
