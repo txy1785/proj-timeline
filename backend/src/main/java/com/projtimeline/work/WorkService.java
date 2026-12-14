@@ -188,6 +188,8 @@ public class WorkService {
         // 锁内复核：等锁期间负责人或模块可能已变，授权以锁后状态为准
         permissions.requireNodeManager(id);
         requireLockedFieldsUnchanged(body, state);
+        if (body.containsKey("expectedStatus") && !Objects.equals(state.get("status"), text(body, "expectedStatus")))
+            throw BusinessException.conflict("任务状态已变化，请刷新后重试");
         // 只取业务字段：progress 列已弃用，不应再进入变更日志的 before_value
         Map<String, Object> before = db.one("SELECT name,description,type,plan_start,plan_end,owner_id,sort_order,project_id FROM nodes WHERE id=:id", Map.of("id", id), "工作项不存在");
         Long beforeOwner = longOrNull(before.get("ownerId"));
@@ -291,7 +293,7 @@ public class WorkService {
     }
 
     /** 布尔列在不同驱动下可能读回 Boolean 或 0/1 数字。 */
-    private static boolean flag(Object value) { return value instanceof Boolean b ? b : value instanceof Number n && n.intValue() != 0; }
+    static boolean flag(Object value) { return value instanceof Boolean b ? b : value instanceof Number n && n.intValue() != 0; }
 
     /** 开始工作只要求有可指派的负责人，计划日期允许留空。 */
     private void requireStartOwner(Map<String, Object> node) {
@@ -333,20 +335,32 @@ public class WorkService {
         return node(id);
     }
 
-    @Transactional
+    private Map<String, Object> lockRisk(long id) {
+        permissions.requireNodeManager(id);
+        Map<String, Object> before = db.one("SELECT project_id,module_id,status,blocked,blocked_reason FROM nodes WHERE id=:id FOR UPDATE",
+                Map.of("id", id), "工作项不存在");
+        permissions.requireNodeManager(id);
+        if (!Set.of("NOT_STARTED", "IN_PROGRESS").contains(before.get("status")))
+            throw BusinessException.conflict("已关闭的任务不能修改受阻状态");
+        return before;
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Map<String, Object> block(long id, String reason) {
-        permissions.requireNodeManager(id); if (reason == null || reason.isBlank()) throw BusinessException.badRequest("reason 不能为空");
-        Map<String, Object> before = db.one("SELECT project_id,module_id,blocked,blocked_reason FROM nodes WHERE id=:id", Map.of("id", id), "工作项不存在");
-        db.update("UPDATE nodes SET blocked=1,blocked_reason=:reason WHERE id=:id", Map.of("id", id, "reason", reason.trim()));
+        Map<String, Object> before = lockRisk(id);
+        if (reason == null || reason.isBlank()) throw BusinessException.badRequest("reason 不能为空");
+        if (flag(before.get("blocked")) && reason.trim().equals(before.get("blockedReason"))) return node(id);
+        updateOne("UPDATE nodes SET blocked=1,blocked_reason=:reason WHERE id=:id", Map.of("id", id, "reason", reason.trim()));
         log(id, "BLOCK", "工作项标记受阻", Map.of("blocked", before.get("blocked")), Map.of("blocked", true, "reason", reason.trim()));
         notifyManagers(number(before.get("projectId")), longOrNull(before.get("moduleId")), "BLOCK_ALERT", "工作项受阻", "/nodes/" + id);
         return node(id);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Map<String, Object> unblock(long id) {
-        permissions.requireNodeManager(id); Map<String, Object> before = db.one("SELECT blocked,blocked_reason FROM nodes WHERE id=:id", Map.of("id", id), "工作项不存在");
-        db.update("UPDATE nodes SET blocked=0,blocked_reason=NULL WHERE id=:id", Map.of("id", id));
+        Map<String, Object> before = lockRisk(id);
+        if (!flag(before.get("blocked"))) return node(id);
+        updateOne("UPDATE nodes SET blocked=0,blocked_reason=NULL WHERE id=:id", Map.of("id", id));
         log(id, "UNBLOCK", "解除工作项受阻", before, Map.of("blocked", false)); return node(id);
     }
 
@@ -373,6 +387,27 @@ public class WorkService {
         permissions.requireAssignable(projectId, owner);
         updateOne("UPDATE nodes SET status='IN_PROGRESS',actual_end=NULL WHERE id=:id", Map.of("id", id));
         logCorrection(id, "STATUS_CHANGE", "重新打开工作项", before, reason, "status", "IN_PROGRESS", "actualEnd", null);
+        return node(id);
+    }
+
+    /** 在原任务上补记交付，不生成虚假的今日开工、交付记录。 */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Map<String, Object> recordDelivery(long id, Map<String, Object> body) {
+        long projectId = permissions.projectForNode(id);
+        permissions.requireProjectManager(projectId);
+        String expected = requiredText(body, "expectedStatus"), reason = correctionReason(body);
+        if (!Set.of("NOT_STARTED", "IN_PROGRESS").contains(expected))
+            throw BusinessException.badRequest("仅未开始或进行中的任务可以补记交付");
+        Map<String, Object> before = lockCorrection(id, projectId, expected);
+        LocalDate start = body.containsKey("actualStart") ? date(body, "actualStart") : (LocalDate) before.get("actualStart");
+        LocalDate end = date(body, "actualEnd");
+        checkActualDates("DONE", start, end);
+        updateOne("UPDATE nodes SET status='DONE',actual_start=:start,actual_end=:end,historical=1 WHERE id=:id AND status=:expected",
+                map("id", id, "start", start, "end", end, "expected", expected));
+        List<?> requirements = listDeliverables(id).stream().map(WorkService::requirementSnapshot).toList();
+        logCorrection(id, "COMPLETE", "补记交付", before, reason, "status", "DONE", "actualStart", start,
+                "actualEnd", end, "historical", true, "requirements", requirements);
+        notifyPm(projectId, "NODE_DONE", "任务已补记交付", "/nodes/" + id);
         return node(id);
     }
 

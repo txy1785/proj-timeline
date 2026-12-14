@@ -58,6 +58,9 @@ public class WorkController {
     @PostMapping("/nodes/{id}/reopen")
     ApiResponse<Map<String, Object>> reopenNode(@PathVariable long id, @RequestBody Map<String, Object> body) { return ApiResponse.ok(service.reopenNode(id, body)); }
 
+    @PostMapping("/nodes/{id}/record-delivery")
+    ApiResponse<Map<String, Object>> recordDelivery(@PathVariable long id, @RequestBody Map<String, Object> body) { return ApiResponse.ok(service.recordDelivery(id, body)); }
+
     @PutMapping("/nodes/{id}/actual-dates")
     ApiResponse<Map<String, Object>> actualDates(@PathVariable long id, @RequestBody Map<String, Object> body) { return ApiResponse.ok(service.correctActualDates(id, body)); }
 

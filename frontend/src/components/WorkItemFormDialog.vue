@@ -12,6 +12,7 @@ import { selectableMembers } from '../utils/member'
 import { WORK_ITEM_TYPE_LABELS, WORK_ITEM_TYPES } from '../utils/workItem'
 
 const props = defineProps<{
+  openSchedule?: boolean
   modelValue: boolean; projectId: number; moduleId?: number | null; workItem?: NodeItem | null
   members: User[]; defaultOwnerId?: number; defaultPlanStart?: string; defaultPlanEnd?: string
   modules?: ModuleItem[]; canCreateProjectLevel?: boolean; businessDate?: string
@@ -125,7 +126,7 @@ watch(() => props.modelValue, open => {
   if (!open) { stopDraft(); return }
   const item = props.workItem
   ownerTouched.value = false
-  advanced.value = []
+  advanced.value = props.openSchedule ? ['schedule'] : []
   requirements.value = ['']
   location.value = initialLocation(item)
   Object.assign(form, {
@@ -304,7 +305,7 @@ async function save(continueNext = false) {
 </script>
 
 <template>
-  <el-dialog :model-value="modelValue" :title="form.id ? '编辑工作项' : '新建工作项'" width="min(620px, calc(100vw - 28px))" :close-on-click-modal="false" :show-close="!saving" :close-on-press-escape="!saving" :before-close="beforeDialogClose" @update:model-value="emit('update:modelValue', $event)">
+  <el-dialog :model-value="modelValue" :title="form.id ? '编辑任务' : '新建任务'" width="min(620px, calc(100vw - 28px))" :close-on-click-modal="false" :show-close="!saving" :close-on-press-escape="!saving" :before-close="beforeDialogClose" @update:model-value="emit('update:modelValue', $event)">
     <el-alert v-if="pendingDraft" type="warning" :closable="false" class="draft-alert" :title="`发现未保存的草稿「${pendingDraft.title}」`">
       <template #default>
         <p class="draft-time">暂存于 {{ draftSavedAt }}，请先选择恢复或放弃后再编辑。</p>
@@ -320,7 +321,7 @@ async function save(continueNext = false) {
     </el-alert>
     <el-alert v-if="restoredOverEdit" type="warning" :closable="false" class="draft-alert" title="已恢复草稿，保存后可能覆盖服务器上他人的最新修改，请核对后再保存。" />
     <el-form label-position="top" :disabled="saving || Boolean(pendingDraft) || draftCorrupt" @submit.prevent="save()">
-      <el-form-item label="工作项名称" required :error="nameError"><el-input v-model="form.name" maxlength="200" placeholder="例如：支付渠道接入" /></el-form-item>
+      <el-form-item label="任务名称" required :error="nameError"><el-input v-model="form.name" maxlength="200" placeholder="例如：支付渠道接入" /></el-form-item>
       <el-form-item v-if="!form.id && isPm">
         <el-switch v-model="form.historical" active-text="录入已有成果" />
       </el-form-item>

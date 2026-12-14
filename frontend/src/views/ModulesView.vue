@@ -19,7 +19,7 @@ const projectLevelCount = computed(() => workItemCounts(project.value?.projectWo
     <template v-if="project">
       <header class="page-head">
         <div><h1>功能模块</h1></div>
-        <div class="page-actions"><el-button v-if="isPm && active" type="primary" @click="moduleDialog = true">新建模块</el-button><RouterLink :to="`/projects/${projectId}/work-items`"><el-button>查看全部工作项</el-button></RouterLink></div>
+        <div class="page-actions"><el-button v-if="isPm && active" type="primary" @click="moduleDialog = true">新建模块</el-button><RouterLink :to="`/projects/${projectId}/work-items?group=module`"><el-button>按模块查看任务</el-button></RouterLink></div>
       </header>
       <section v-if="!project.modules.length" class="surface empty">
         <h2>还没有功能模块</h2>

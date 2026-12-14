@@ -80,11 +80,11 @@ test('unsaved work item record blocks leaving until the user decides', async ({ 
   const draft = page.getByRole('textbox', { name: '进展内容' })
   await draft.click()
   await draft.pressSequentially('还没保存')
-  await page.getByRole('navigation', { name: '当前项目' }).getByRole('link', { name: '概览', exact: true }).click()
+  await page.getByRole('navigation', { name: '当前项目' }).getByRole('link', { name: '任务清单', exact: true }).click()
   const prompt = page.getByRole('dialog', { name: '未保存的进展记录' })
   await expect(prompt).toBeVisible()
   await prompt.getByRole('button', { name: '放弃并关闭', exact: true }).click()
-  await expect(page).toHaveURL('/projects/1/overview')
+  await expect(page).toHaveURL('/projects/1/work-items')
 })
 
 test('members without work item rights read records but cannot write them', async ({ page }) => {

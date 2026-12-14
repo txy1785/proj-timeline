@@ -18,7 +18,7 @@ test('a preserved note remains readable after the project becomes archived', asy
 
 test('confirming the last delivery on page two returns to the remaining first page', async ({ page }) => {
   await prepare(page)
-  const nodes = Array.from({ length:21 },(_,i)=>({id:100+i,projectId:1,projectName:'商城系统开发',projectStatus:'ACTIVE',name:'交付工作项 '+i,type:'FEATURE',ownerId:6,ownerName:'钱工',status:'IN_PROGRESS',planStart:'2026-10-19',planEnd:'2026-10-27',progress:0,flags:{overdue:false,near:true,blocked:false}}))
+  const nodes = Array.from({ length:21 },(_,i)=>({id:100+i,projectId:1,projectName:'商城系统开发',projectStatus:'ACTIVE',name:'交付工作项 '+i,type:'FEATURE',ownerId:6,ownerName:'钱工',status:'IN_PROGRESS',planStart:'2026-10-19',planEnd:'2026-10-27',progress:0,openBugCount:0,flags:{overdue:false,near:true,blocked:false}}))
   await page.route('**/api/workspace/**', route => {
     const url = new URL(route.request().url())
     const list = nodes.filter(node=>node.status!=='DONE')
@@ -41,7 +41,7 @@ test('confirming the last delivery on page two returns to the remaining first pa
   await page.goto('/work')
   await page.locator('.el-pagination .btn-next').click()
   await expect(page.locator('.personal-delivery-row')).toHaveCount(1)
-  await page.locator('.personal-delivery-row .el-button').click()
+  await page.locator('.personal-delivery-row').getByRole('button',{name:'确认交付'}).click()
   await page.getByRole('dialog',{name:'确认交付',exact:true}).getByRole('button',{name:'确认交付',exact:true}).click()
   await expect(page.locator('.personal-delivery-row')).toHaveCount(20)
   await expect(page.getByRole('link',{name:'交付工作项 0',exact:true})).toBeVisible()

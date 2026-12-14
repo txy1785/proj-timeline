@@ -47,7 +47,7 @@ public final class UxDatabaseFixture {
         projects = new ProjectService(db, permissions, clock);
         workspace = new WorkspaceService(db, permissions, projects, clock);
         work = new WorkService(db, permissions, projects, notifications, mapper, clock);
-        nodeNotes = new NodeNoteService(db, permissions, clock);
+        nodeNotes = new NodeNoteService(db, permissions, clock, work);
         reporting = new ReportingService(db, permissions, notifications, mapper, clock);
         for (String ddl : new String[]{
                 "CREATE TABLE users(id BIGINT PRIMARY KEY,name VARCHAR(100),username VARCHAR(100),active BOOLEAN,global_role VARCHAR(20))",

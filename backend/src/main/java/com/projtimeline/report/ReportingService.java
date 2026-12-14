@@ -6,6 +6,7 @@ import com.projtimeline.common.BusinessException;
 import com.projtimeline.common.BusinessCalendar;
 import com.projtimeline.common.PageResponse;
 import com.projtimeline.data.DataAccess;
+import com.projtimeline.data.NodeProgressSql;
 import com.projtimeline.data.TaskSourceSql;
 import com.projtimeline.notification.NotificationService;
 import com.projtimeline.security.CurrentUser;
@@ -141,7 +142,10 @@ public class ReportingService {
         List<Map<String, Object>> newTasks = db.list("SELECT t.id,t.name,t.created_at FROM tasks t JOIN nodes n ON n.id=t.node_id WHERE n.project_id=:project AND t.created_at>=:startTime AND t.created_at<:endTime ORDER BY t.created_at", params);
         Object actual = db.scalar("SELECT COALESCE(SUM(w.days),0) FROM task_work_logs w JOIN tasks t ON t.id=w.task_id JOIN nodes n ON n.id=t.node_id WHERE n.project_id=:project AND w.work_date BETWEEN :start AND :end", params);
         Object planned = db.scalar("SELECT COALESCE(SUM(t.estimate_days),0) FROM tasks t JOIN nodes n ON n.id=t.node_id WHERE n.project_id=:project AND t.due_date BETWEEN :start AND :end AND n.status<>'CANCELLED'", params);
-        return map("completedNodes", completed, "exceptionNodes", exceptions, "nextWeekDueNodes", nextDue, "newNodes", newNodes, "newTasks", newTasks, "actualDays", actual, "plannedDays", planned);
+        List<Map<String, Object>> updates = db.list("SELECT n.id,n.name," + NodeProgressSql.COLUMNS
+                + " FROM nodes n " + NodeProgressSql.WEEK
+                + " WHERE n.project_id=:project AND latest.id IS NOT NULL ORDER BY latest.created_at DESC,latest.id DESC", params);
+        return map("progressNotes", updates, "completedNodes", completed, "exceptionNodes", exceptions, "nextWeekDueNodes", nextDue, "newNodes", newNodes, "newTasks", newTasks, "actualDays", actual, "plannedDays", planned);
     }
 
     private void requireReportManager(long projectId) {

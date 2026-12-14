@@ -7,7 +7,15 @@ import type { NodeItem, NodeStatus } from '../api/types'
 import { useAuthStore } from '../stores/auth'
 import { useProjectContext } from '../composables/useProjectContext'
 import { canEditModule, isWorkItemManager } from '../utils/permissions'
-import { NODE_STATUS_LABELS, NODE_STATUS_TYPES, WORK_ITEM_TYPE_LABELS, workItemCounts, hasWorkItemRisk } from '../utils/workItem'
+import { NODE_STATUS_LABELS, NODE_STATUS_TYPES, hasWorkItemRisk } from '../utils/workItem'
+import { compareOptionalDates } from '../utils/date'
+import { scheduleProgress } from '../utils/progress'
+import { selectableMembers as assignable } from '../utils/member'
+import TaskActions from '../components/TaskActions.vue'
+import TaskPlan from '../components/TaskPlan.vue'
+import LatestProgress from '../components/LatestProgress.vue'
+import ModuleFormDialog from '../components/ModuleFormDialog.vue'
+import ProjectOverviewView from './ProjectOverviewView.vue'
 import WorkItemFormDialog from '../components/WorkItemFormDialog.vue'
 import BugReportDialog from '../components/BugReportDialog.vue'
 
@@ -17,9 +25,11 @@ const router = useRouter()
 const auth = useAuthStore()
 const { project, members, loading, error, businessDate, isPm, canCreateWorkItem, refresh } = useProjectContext(id)
 const RISKS = ['exception', 'overdue', 'blocked', 'near']
-const PENDINGS = ['unscheduled', 'unassigned']
+const PENDINGS = ['unscheduled', 'unassigned', 'today']
 const BATCH_LIMIT = 50
-const defaultFilters = () => ({ q: '', module: 'all', owner: 'all', status: 'ALL', risk: '', pending: '', mine: false })
+const defaultFilters = () => ({ q: '', module: 'all', owner: 'all', status: 'OPEN', risk: '', pending: '', mine: false })
+const grouped = ref(false)
+const moduleDialog = ref(false)
 const workItemDialog = ref(false)
 const bugDialog = ref(false)
 const selectedModuleId = ref<number | null>()
@@ -31,19 +41,36 @@ const pmId = computed(() => members.value.find(member => member.projectRole === 
 const allNodes = computed(() => [...(project.value?.modules.flatMap(module => module.nodes || []) || []), ...(project.value?.projectWorkItems || [])])
 const hasManagement = computed(() => isPm.value || allNodes.value.some(node => isWorkItemManager(auth.user, members.value, node)) || project.value?.modules.some(module => canEditModule(auth.user, members.value, module)))
 const canReportBug = computed(() => !auth.isViewer && active.value && allNodes.value.some(node => node.status !== 'CANCELLED'))
-const compactQuery = window.matchMedia('(max-width: 1100px)')
-const compact = ref(compactQuery.matches)
 const filtersOpen = ref(false)
-function onCompactChange(event: MediaQueryListEvent) { compact.value = event.matches }
-const extraFilterCount = computed(() => [filters.module !== 'all', filters.owner !== 'all', filters.status !== 'ALL', !!filters.risk, !!filters.pending, filters.mine].filter(Boolean).length)
-const counts = computed(() => ({ inProgress: allNodes.value.filter(node => node.status === 'IN_PROGRESS').length,
-  overdue: allNodes.value.filter(node => ['NOT_STARTED', 'IN_PROGRESS'].includes(node.status) && node.flags?.overdue).length,
-  blocked: allNodes.value.filter(node => ['NOT_STARTED', 'IN_PROGRESS'].includes(node.status) && node.flags?.blocked).length }))
+const progress = computed(() => scheduleProgress(allNodes.value, businessDate.value, project.value))
+const manager = computed(() => members.value.find(member => member.projectRole === 'PM'))
+const dueToday = (node: NodeItem) => !!businessDate.value && isOpen(node) && node.planEnd === businessDate.value
+const scopes = computed(() => [
+  { label: '未交付', count: progress.value.total - progress.value.done, patch: {} },
+  { label: '延期', count: progress.value.behind, patch: {risk:'overdue'} },
+  { label: '受阻', count: progress.value.blocked || 0, patch: {risk:'blocked'} },
+  { label: '今天到期', count: allNodes.value.filter(dueToday).length, patch: {pending:'today'} },
+  { label: '待排期', count: progress.value.unscheduled || 0, patch: {pending:'unscheduled'} },
+  { label: '未分配', count: allNodes.value.filter(n => isOpen(n) && !n.ownerId).length, patch: {pending:'unassigned'} },
+  { label: '已交付', count: progress.value.done, patch: {status:'DONE'} }
+])
+function selected(patch: Partial<typeof filters>) {
+  const expected = {...defaultFilters(), ...patch}
+  return (Object.keys(expected) as (keyof typeof filters)[]).every(k => filters[k] === expected[k])
+}
+const filtering = computed(() => !selected({}))
+const advanced = computed(() => !scopes.value.some(s => selected(s.patch)))
+function priority(node: NodeItem) {
+  if (!isOpen(node)) return 4
+  if (hasWorkItemRisk(node,'overdue') || hasWorkItemRisk(node,'blocked')) return 0
+  if (dueToday(node)) return 1
+  return node.planEnd ? 2 : 3
+}
 const filteredNodes = computed(() => allNodes.value.filter(node => {
   if (filters.q && !`${node.name} ${node.description || ''}`.toLowerCase().includes(filters.q.trim().toLowerCase())) return false
   if (filters.module !== 'all' && (filters.module === 'project' ? !!node.moduleId : node.moduleId !== Number(filters.module))) return false
   if (filters.owner !== 'all' && node.ownerId !== Number(filters.owner)) return false
-  if (filters.status === 'ALL' ? node.status === 'CANCELLED' : node.status !== filters.status) return false
+  if (filters.status === 'OPEN' ? !isOpen(node) : filters.status === 'ALL' ? node.status === 'CANCELLED' : node.status !== filters.status) return false
   if (filters.mine && !isWorkItemManager(auth.user, members.value, node)) return false
   if (filters.risk && !['NOT_STARTED', 'IN_PROGRESS'].includes(node.status)) return false
   if (filters.risk === 'exception' && !node.flags?.overdue && !node.flags?.blocked) return false
@@ -51,80 +78,93 @@ const filteredNodes = computed(() => allNodes.value.filter(node => {
   if (filters.risk === 'blocked' && !node.flags?.blocked) return false
   if (filters.risk === 'near' && !node.flags?.near) return false
   if (filters.pending && !isOpen(node)) return false
+  if (filters.pending === 'today' && !dueToday(node)) return false
   if (filters.pending === 'unscheduled' && node.planEnd) return false
   if (filters.pending === 'unassigned' && node.ownerId) return false
   return true
-}))
-const pendingCounts = computed(() => ({ unscheduled: allNodes.value.filter(node => isOpen(node) && !node.planEnd).length,
-  unassigned: allNodes.value.filter(node => isOpen(node) && !node.ownerId).length }))
+}).sort((a,b) => priority(a) - priority(b) || (a.status === 'DONE' && b.status === 'DONE'
+  ? (b.actualEnd || '').localeCompare(a.actualEnd || '') : compareOptionalDates(a.planEnd, b.planEnd)) || b.id - a.id))
 const groups = computed(() => {
-  const showEmptyModules = !filters.q.trim() && filters.owner === 'all' && filters.status === 'ALL' && !filters.risk && !filters.pending && !filters.mine
+  const showEmptyModules = !filters.q.trim() && filters.owner === 'all' && ['ALL','OPEN'].includes(filters.status) && !filters.risk && !filters.pending && !filters.mine
+  if (!grouped.value && filters.module === 'all') {
+    return filteredNodes.value.length ? [{ id:0, key:'flat', name:'', ownerId:0, ownerName:'', totalNodes:allNodes.value.length, nodes:filteredNodes.value }] : []
+  }
   const modules = (project.value?.modules || []).map(module => ({ id: module.id, key: `m${module.id}`, name: module.name, ownerId: module.ownerId,
-    ownerName: module.ownerName, totalNodes: module.nodes?.length || 0, settled: settled(module.nodes || []), nodes: filteredNodes.value.filter(node => node.moduleId === module.id) }))
-  const general = { id: 0, key: 'project', name: '项目级工作项', ownerId: pmId.value, ownerName: '跨模块的测试、维护与上线保障', totalNodes: project.value?.projectWorkItems.length || 0,
-    settled: settled(project.value?.projectWorkItems || []), nodes: filteredNodes.value.filter(node => !node.moduleId) }
+    ownerName: module.ownerName, totalNodes: module.nodes?.length || 0, nodes: filteredNodes.value.filter(node => node.moduleId === module.id) }))
+  const general = { id: 0, key: 'project', name: '项目任务', ownerId: pmId.value, ownerName: '跨模块的测试、维护与上线保障', totalNodes: project.value?.projectWorkItems.length || 0,
+    nodes: filteredNodes.value.filter(node => !node.moduleId) }
   return [...modules, general].filter(group => group.nodes.length || (group.id > 0 && showEmptyModules
     && (filters.module === 'all' || filters.module === String(group.id))))
 })
 type Group = (typeof groups.value)[number]
-const filtering = computed(() => !!filters.q.trim() || filters.module !== 'all' || filters.owner !== 'all' || filters.status !== 'ALL' || !!filters.risk || !!filters.pending || filters.mine)
-const isCollapsed = (group: Group) => collapsed[group.key] ?? (group.settled && !filtering.value)
+const isCollapsed = (group: Group) => !!collapsed[group.key]
 const anyCollapsed = computed(() => groups.value.some(isCollapsed))
 function toggleGroup(group: Group) { collapsed[group.key] = !isCollapsed(group) }
 function expandAll() { groups.value.forEach(group => { collapsed[group.key] = false }) }
-function settled(nodes: NodeItem[]) { return nodes.every(node => node.status === 'DONE' || node.status === 'CANCELLED') }
-
-const storageKey = `workItems:${auth.user?.id || 0}:${id}`
-let pendingScrollY = 0
-function restoreState() {
-  let saved: { filters?: Record<string, unknown>; collapsed?: Record<string, unknown>; scrollY?: unknown } | null = null
-  try { saved = JSON.parse(sessionStorage.getItem(storageKey) || 'null') } catch { return }
-  const defaults: Record<string, unknown> = defaultFilters()
-  Object.keys(defaults).forEach(key => {
-    if (typeof saved?.filters?.[key] === typeof defaults[key]) Object.assign(filters, { [key]: saved?.filters?.[key] })
-  })
-  Object.entries(saved?.collapsed || {}).forEach(([key, value]) => { if (typeof value === 'boolean') collapsed[key] = value })
-  pendingScrollY = typeof saved?.scrollY === 'number' ? saved.scrollY : 0
-}
+// 仅同一条浏览历史返回时恢复，不能把上一次的筛选带到新的风险入口。
+const storageKey = `tasks:${auth.user?.id}:${id}`
 function saveState() {
-  try { sessionStorage.setItem(storageKey, JSON.stringify({ filters, collapsed, scrollY: window.scrollY })) } catch { /* storage unavailable or full */ }
+  if (window.history.state?.current !== route.fullPath) return
+  const saved = {filters:{...filters}, grouped:grouped.value, collapsed:{...collapsed}, scrollY:window.scrollY}
+  window.history.replaceState({...window.history.state, [storageKey]:saved}, '')
 }
-function restoreScroll() {
-  if (!pendingScrollY || !project.value) return
-  const scrollY = pendingScrollY
-  pendingScrollY = 0
-  void nextTick(() => window.scrollTo(0, scrollY))
-}
+function clearCollapsed() { for (const key of Object.keys(collapsed)) delete collapsed[key] }
 function applyQuery(query: LocationQuery) {
-  if (query.risk !== undefined) filters.risk = RISKS.includes(String(query.risk)) ? String(query.risk) : ''
-  if (query.pending !== undefined) filters.pending = PENDINGS.includes(String(query.pending)) ? String(query.pending) : ''
-  if (query.ownerId !== undefined) filters.owner = Number(query.ownerId) > 0 ? String(query.ownerId) : 'all'
-  if (query.moduleId !== undefined) filters.module = query.moduleId ? String(query.moduleId) : 'all'
+  Object.assign(filters, defaultFilters())
+  clearCollapsed()
+  grouped.value = query.group === 'module'
+  if (RISKS.includes(String(query.risk))) filters.risk = String(query.risk)
+  if (PENDINGS.includes(String(query.pending))) filters.pending = String(query.pending)
+  if (Number(query.ownerId) > 0) filters.owner = String(query.ownerId)
+  if (query.moduleId) filters.module = String(query.moduleId)
+  filtersOpen.value = advanced.value
 }
-restoreState()
-watch(() => route.query, applyQuery, { immediate: true })
-watch([filters, collapsed], saveState, { deep: true })
-watch(project, restoreScroll)
-onMounted(restoreScroll)
-
-function resetFilters() { Object.assign(filters, defaultFilters()); router.replace({ path: route.path }) }
-function openNode(row: NodeItem) { saveState(); router.push(`/nodes/${row.id}`) }
+applyQuery(route.query)
+const saved = window.history.state?.[storageKey]
+if (saved) {
+  Object.assign(filters,saved.filters)
+  grouped.value = !!saved.grouped
+  Object.assign(collapsed,saved.collapsed)
+  filtersOpen.value = advanced.value
+}
+onMounted(() => { if (saved?.scrollY) void nextTick(() => window.scrollTo(0,saved.scrollY)) })
+watch(() => route.query, applyQuery)
+watch(filters, clearCollapsed)
+async function setScope(patch: Partial<typeof filters>) {
+  if (Object.keys(route.query).length) await router.replace({path:route.path})
+  Object.assign(filters, defaultFilters(), patch)
+  clearCollapsed()
+  filtersOpen.value = false
+}
+function resetFilters() { void setScope({}) }
 function createWork(moduleId?: number | null) { selectedModuleId.value = moduleId; workItemDialog.value = true }
-function created() { void refresh() }
+const justCreated = ref<NodeItem>()
+async function created(node: NodeItem) {
+  justCreated.value = undefined
+  await refresh()
+  clearCollapsed()
+  if (!filteredNodes.value.some(n => n.id === node.id)) justCreated.value = node
+}
+watch(filters, () => { justCreated.value = undefined })
 function onHeadAction(action: string) {
   if (action === 'modules') router.push(`/projects/${id}/modules`)
   else if (action === 'bug') bugDialog.value = true
+  else if (action === 'new') createWork()
+  else if (action === 'module') moduleDialog.value = true
   else openBatch()
 }
 
 const allowedTargets = computed(() => {
   const modules = (project.value?.modules || []).filter(module => canEditModule(auth.user, members.value, module))
     .map(module => ({ value: String(module.id), label: module.name }))
-  return isPm.value ? [...modules, { value: 'project', label: '项目级工作项' }] : modules
+  return isPm.value ? [...modules, { value: 'project', label: '项目任务' }] : modules
 })
 const canQuickCreate = computed(() => active.value && !auth.isViewer && canCreateWorkItem.value && allowedTargets.value.length > 0)
+const quickInput = ref<{focus: () => void}>()
 const quickTitle = ref('')
 const quickTarget = ref('')
+const quickOwner = ref<number | undefined>()
+const quickDate = ref('')
 const quickSaving = ref(false)
 const quickUnknown = ref('')
 const UNKNOWN_HINT = '可能已创建，请刷新核对'
@@ -135,8 +175,14 @@ function contextTarget() {
 }
 watch(allowedTargets, targets => { if (!targets.some(target => target.value === quickTarget.value)) quickTarget.value = contextTarget() }, { immediate: true })
 watch(() => filters.module, () => { quickTarget.value = contextTarget() })
+const defaultQuickOwner = computed(() => quickTarget.value === 'project' ? pmId.value : project.value?.modules.find(m => String(m.id) === quickTarget.value)?.ownerId)
+watch([quickTarget, defaultQuickOwner], () => { quickOwner.value = defaultQuickOwner.value }, { immediate:true })
 function postWorkItem(name: string, target: string) {
-  return api<NodeItem>('POST', `/projects/${id}/nodes`, { name, moduleId: target === 'project' ? null : Number(target) })
+  return api<NodeItem>('POST', `/projects/${id}/nodes`, {
+    name, moduleId: target === 'project' ? null : Number(target),
+    ...(quickOwner.value === defaultQuickOwner.value ? {} : {ownerId: quickOwner.value || null}),
+    ...(quickDate.value ? { planEnd:quickDate.value } : {})
+  })
 }
 function errorText(err: unknown) {
   const failure = err as { response?: { data?: { msg?: string } }; message?: string }
@@ -150,10 +196,11 @@ async function quickCreate() {
   if (!name || quickSaving.value || !canQuickCreate.value || !quickTarget.value) return
   quickSaving.value = true
   try {
-    await postWorkItem(name, quickTarget.value)
+    const node = await postWorkItem(name, quickTarget.value)
     quickTitle.value = ''
-    ElMessage.success('已新建工作项')
-    void refresh()
+    ElMessage.success('已添加任务')
+    await created(node)
+    void nextTick(() => quickInput.value?.focus())
   } catch (err) {
     if (isDefiniteFailure(err)) ElMessage.error(errorText(err))
     else { quickUnknown.value = name; ElMessage.warning(`「${name}」${UNKNOWN_HINT}`) }
@@ -174,7 +221,7 @@ const batchSaving = ref(false)
 const batchItems = ref<(BatchRow & { state: BatchState; payload: Readonly<Record<string, unknown>> })[]>([])
 let batchRunTarget = ''
 const batchTitles = computed(() => batchText.value.split('\n').map(line => line.trim()).filter(Boolean))
-const selectableMembers = computed(() => members.value.filter(member => member.active && member.globalRole !== 'VIEWER'))
+const selectableMembers = computed(() => assignable(members.value))
 const batchOwnerValid = computed(() => selectableMembers.value.some(member => member.id === batchOwnerId.value))
 const batchRows = computed<BatchRow[]>(() => batchMode.value === 'history'
   ? batchText.value.split('\n').filter(line => line.trim()).map(parseHistoryLine)
@@ -266,7 +313,6 @@ async function newBatch() {
 }
 function onQuickKeydown(event: KeyboardEvent) { if (!event.isComposing) void quickCreate() }
 function ackQuickUnknown() { quickUnknown.value = '' }
-const hasRisk = (node: NodeItem) => (['overdue', 'blocked', 'near'] as const).some(kind => hasWorkItemRisk(node, kind))
 
 type EditAction = 'owner' | 'date' | 'status' | 'move'
 const EDIT_ACTION_LABELS: Record<EditAction, string> = { owner: '调整负责人', date: '调整日期', status: '变更状态', move: '移动位置' }
@@ -393,48 +439,77 @@ function onBeforeUnload(event: BeforeUnloadEvent) { if (anyRunning()) event.prev
 onBeforeRouteLeave(guardLeave)
 onBeforeRouteUpdate(guardLeave)
 window.addEventListener('beforeunload', onBeforeUnload)
-compactQuery.addEventListener('change', onCompactChange)
-onBeforeUnmount(() => { window.removeEventListener('beforeunload', onBeforeUnload); compactQuery.removeEventListener('change', onCompactChange) })
+onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload))
+onBeforeRouteLeave(() => { saveState() })
 </script>
 
 <template>
   <div v-loading="loading">
     <el-alert v-if="error" :title="error" type="error" :closable="false"><el-button link type="primary" @click="refresh">重新加载</el-button></el-alert>
     <template v-if="project">
-      <header class="page-head work-head"><div><h1>工作项</h1></div><div class="page-actions">
-        <template v-if="!compact"><el-button @click="router.push(`/projects/${id}/modules`)">查看功能模块</el-button><el-button v-if="canReportBug" @click="bugDialog = true">报告 Bug</el-button><el-button v-if="canQuickCreate" @click="openBatch">批量录入</el-button></template>
-        <el-dropdown v-else trigger="click" @command="onHeadAction"><el-button>更多</el-button><template #dropdown><el-dropdown-menu>
-          <el-dropdown-item command="modules">查看功能模块</el-dropdown-item><el-dropdown-item v-if="canReportBug" command="bug">报告 Bug</el-dropdown-item><el-dropdown-item v-if="canQuickCreate" command="batch">批量录入</el-dropdown-item>
-        </el-dropdown-menu></template></el-dropdown>
-        <el-button v-if="canCreateWorkItem" type="primary" @click="createWork()">新建工作项</el-button>
-      </div></header>
-      <div class="work-summary"><span>未取消功能 {{ workItemCounts(allNodes).total }}</span><button @click="filters.status = 'IN_PROGRESS'">进行中 {{ counts.inProgress }}</button><button :class="{ danger: counts.overdue > 0 }" @click="filters.risk = 'overdue'">延期 {{ counts.overdue }}</button><button :class="{ purple: counts.blocked > 0 }" @click="filters.risk = 'blocked'">受阻 {{ counts.blocked }}</button><button @click="filters.pending = 'unscheduled'">未排期 {{ pendingCounts.unscheduled }}</button><button @click="filters.pending = 'unassigned'">未分配 {{ pendingCounts.unassigned }}</button></div>
-      <section class="surface filters-panel">
-        <div class="filters-search">
-          <el-input v-model="filters.q" clearable placeholder="搜索工作项" aria-label="搜索工作项" />
-          <el-button v-if="compact" class="filters-toggle" :aria-expanded="filtersOpen" @click="filtersOpen = !filtersOpen">筛选<template v-if="extraFilterCount"> · {{ extraFilterCount }}</template></el-button>
+      <ProjectOverviewView :project="project" :manager="manager" :today="businessDate" :progress="progress" :can-manage="isPm && active" @create-module="moduleDialog = true" />
+      <div class="work-toolbar">
+        <div class="work-summary" role="group" aria-label="任务范围">
+          <button v-for="scope in scopes" :key="scope.label" :aria-pressed="selected(scope.patch)" @click="setScope(scope.patch)">
+            {{ scope.label }} <b :class="{danger:scope.label==='延期' && scope.count, purple:scope.label==='受阻' && scope.count}">{{ scope.count }}</b>
+          </button>
         </div>
-        <template v-if="!compact || filtersOpen">
-          <el-select v-model="filters.module" aria-label="所属位置"><el-option label="全部位置" value="all" /><el-option v-for="module in project.modules" :key="module.id" :label="module.name" :value="String(module.id)" /><el-option label="项目级工作项" value="project" /></el-select>
-          <el-select v-model="filters.owner" aria-label="负责人"><el-option label="全部负责人" value="all" /><el-option v-for="member in members" :key="member.id" :label="member.name" :value="String(member.id)" /></el-select>
-          <el-select v-model="filters.status" aria-label="工作项状态"><el-option label="全部状态（不含已取消）" value="ALL" /><el-option v-for="(label, status) in NODE_STATUS_LABELS" :key="status" :label="label" :value="status" /></el-select>
-          <el-select v-model="filters.risk" clearable placeholder="全部风险" aria-label="风险"><el-option label="延期或受阻" value="exception" /><el-option label="已延期" value="overdue" /><el-option label="受阻" value="blocked" /><el-option label="临近到期" value="near" /></el-select>
-          <el-select v-model="filters.pending" clearable placeholder="全部待处理" aria-label="待处理"><el-option label="未排期" value="unscheduled" /><el-option label="未分配" value="unassigned" /></el-select>
-          <el-checkbox v-if="hasManagement" v-model="filters.mine">我的管理范围</el-checkbox>
-        </template>
-        <el-button v-if="filtering" link type="primary" @click="resetFilters">清除筛选</el-button>
-      </section>
-      <div v-if="canQuickCreate" class="quick-create">
-        <el-select v-if="allowedTargets.length > 1" v-model="quickTarget" aria-label="新建位置"><el-option v-for="target in allowedTargets" :key="target.value" :label="target.label" :value="target.value" /></el-select>
-        <el-input v-model="quickTitle" :disabled="quickSaving" placeholder="输入工作项标题，按 Enter 快速新建（不设日期）" aria-label="快速新建工作项" @keydown.enter.prevent="onQuickKeydown" />
+        <div class="tools">
+          <el-button :type="grouped ? 'primary' : undefined" plain :aria-pressed="grouped" @click="grouped=!grouped;clearCollapsed()">按模块</el-button>
+          <el-button :aria-expanded="filtersOpen" @click="filtersOpen=!filtersOpen">筛选{{ advanced ? ' · '+filteredNodes.length : '' }}</el-button>
+          <el-dropdown trigger="click" @command="onHeadAction">
+            <el-button>更多操作</el-button>
+            <template #dropdown><el-dropdown-menu>
+              <el-dropdown-item v-if="canCreateWorkItem" command="new">新建任务（详细）</el-dropdown-item>
+              <el-dropdown-item v-if="canQuickCreate" command="batch">批量录入</el-dropdown-item>
+              <el-dropdown-item v-if="canReportBug" command="bug">报告 Bug</el-dropdown-item>
+              <el-dropdown-item v-if="isPm && active" command="module">新建模块</el-dropdown-item>
+              <el-dropdown-item command="modules">查看功能模块</el-dropdown-item>
+            </el-dropdown-menu></template>
+          </el-dropdown>
+        </div>
       </div>
+      <section v-if="filtersOpen" class="surface filters-panel">
+          <el-input v-model="filters.q" clearable placeholder="搜索任务" aria-label="搜索任务" />
+          <el-select v-model="filters.module" aria-label="所属位置"><el-option label="全部位置" value="all" /><el-option v-for="module in project.modules" :key="module.id" :label="module.name" :value="String(module.id)" /><el-option label="项目任务" value="project" /></el-select>
+          <el-select v-model="filters.owner" aria-label="负责人"><el-option label="全部负责人" value="all" /><el-option v-for="member in members" :key="member.id" :label="member.name" :value="String(member.id)" /></el-select>
+          <el-select v-model="filters.status" aria-label="任务状态"><el-option label="未交付" value="OPEN" /><el-option label="全部状态（不含已取消）" value="ALL" /><el-option v-for="(label, status) in NODE_STATUS_LABELS" :key="status" :label="label" :value="status" /></el-select>
+          <el-select v-model="filters.risk" clearable placeholder="全部风险" aria-label="风险"><el-option label="延期或受阻" value="exception" /><el-option label="已延期" value="overdue" /><el-option label="受阻" value="blocked" /><el-option label="临近到期" value="near" /></el-select>
+          <el-select v-model="filters.pending" clearable placeholder="全部待处理" aria-label="待处理"><el-option label="今天到期" value="today" /><el-option label="待排期" value="unscheduled" /><el-option label="未分配" value="unassigned" /></el-select>
+          <el-checkbox v-if="hasManagement" v-model="filters.mine">我的管理范围</el-checkbox>
+
+          <el-button link type="primary" @click="resetFilters">清除筛选</el-button>
+      </section>
+      <div v-else-if="advanced || filtering" class="active-filters" :class="{simple:!advanced}">
+        <span v-if="advanced">筛选结果 {{ filteredNodes.length }} / {{ allNodes.length }} 项</span>
+        <el-button link type="primary" @click="resetFilters">清除筛选</el-button>
+      </div>
+      <div v-if="canQuickCreate" class="quick-create" :class="{expanded:!!quickTitle || !!quickDate}">
+        <el-input ref="quickInput" v-model="quickTitle" class="quick-title" maxlength="200" :disabled="quickSaving" placeholder="要做什么？输入标题，回车添加" aria-label="快速添加任务" @keydown.enter.prevent="onQuickKeydown" />
+        <el-select v-if="allowedTargets.length > 1" v-model="quickTarget" :disabled="quickSaving" aria-label="新建位置"><el-option v-for="target in allowedTargets" :key="target.value" :label="target.label" :value="target.value" /></el-select>
+        <span v-else class="location">{{ allowedTargets[0]?.label }}</span>
+        <el-select v-model="quickOwner" :disabled="quickSaving" clearable placeholder="未分配" aria-label="新任务负责人"><el-option v-for="person in selectableMembers" :key="person.id" :value="person.id" :label="person.name" /></el-select>
+        <el-date-picker v-model="quickDate" style="width:100%;min-width:0;--el-date-editor-width:100%" :disabled="quickSaving" aria-label="新任务截止日" placeholder="定日期" type="date" value-format="YYYY-MM-DD" />
+        <el-button class="add-task" type="primary" :loading="quickSaving" :disabled="!quickTitle.trim() || !!quickUnknown" @click="quickCreate">添加任务</el-button>
+      </div>
+      <el-alert v-if="justCreated" type="success" :title="'已添加「'+justCreated.name+'」，不在当前范围内'" @close="justCreated=undefined">
+        <RouterLink :to="'/nodes/'+justCreated.id">查看刚添加的任务 →</RouterLink>
+      </el-alert>
       <el-alert v-if="canQuickCreate && quickUnknown" class="quick-unknown" type="warning" :closable="false" :title="`「${quickUnknown}」${UNKNOWN_HINT}`">
         <el-button link type="primary" @click="refresh">刷新</el-button>
         <el-button link type="primary" @click="ackQuickUnknown">已核对，继续新建</el-button>
       </el-alert>
-      <section v-if="!groups.length" class="surface empty"><h2>{{ filtering ? '当前筛选下没有工作项' : '项目还没有工作项' }}</h2><p>{{ filtering ? '可以清除筛选查看全部工作项。' : '先建立一个小功能，明确负责人、日期与交付资料。' }}</p><el-button v-if="filtering" @click="resetFilters">清除筛选</el-button><el-button v-else-if="canCreateWorkItem" type="primary" @click="createWork()">建立首个工作项</el-button><el-button v-if="!filtering && isPm && active" @click="router.push(`/projects/${id}/modules`)">查看并新建功能模块</el-button></section>
-      <section v-else class="surface work-list">
-        <div class="list-tools">
+      <section v-if="!groups.length" class="surface empty">
+        <h2>{{ filtering ? '当前筛选下没有任务' : progress.total ? '已登记任务全部交付' : allNodes.length ? '现有任务均已取消' : '还没有任务' }}</h2>
+        <p v-if="!filtering && active && !canCreateWorkItem && !auth.isViewer">可联系项目经理{{ manager?.name }}安排任务。</p>
+        <el-button v-if="!filtering && progress.done" @click="setScope({status:'DONE'})">查看已交付任务</el-button>
+        <template v-if="!allNodes.length && active && isPm">
+          <el-button @click="moduleDialog=true">新建模块</el-button>
+          <RouterLink :to="'/projects/'+id+'/settings?tab=members'"><el-button>添加成员</el-button></RouterLink>
+        </template>
+      </section>
+      <section v-if="groups.length" class="surface work-list">
+        <div v-if="selectedRows.length || anyCollapsed" class="list-tools">
           <div v-if="selectedRows.length" class="bulk-bar">
             <span>已选 {{ selectedRows.length }} 项</span>
             <el-button size="small" @click="openEdit('owner', selectedRows)">负责人</el-button>
@@ -445,53 +520,51 @@ onBeforeUnmount(() => { window.removeEventListener('beforeunload', onBeforeUnloa
           </div>
           <el-button v-if="anyCollapsed" link type="primary" @click="expandAll">展开全部</el-button>
         </div>
-        <div class="table-scroll">
-          <table class="work-table">
-            <thead><tr><th class="col-check"></th><th class="col-name">工作项</th><th class="col-owner">负责人</th><th class="col-date">计划完成</th><th class="col-status">状态</th><th class="col-deliver">交付资料</th><th class="col-risk">风险</th><th class="col-actions">操作</th></tr></thead>
-            <tbody v-for="group in groups" :key="group.key">
-              <tr class="group-row">
-                <td colspan="8">
-                  <div class="group-cell">
-                    <button class="group-toggle" :aria-expanded="!isCollapsed(group)" @click="toggleGroup(group)"><span class="caret" :class="{ open: !isCollapsed(group) }">▸</span>{{ group.id ? '' : group.name }}</button>
-                    <RouterLink v-if="group.id" :to="`/projects/${id}/modules/${group.id}`" @click="saveState">{{ group.name }}</RouterLink>
-                    <small>{{ group.nodes.length }}</small>
-                    <span class="muted group-owner">{{ group.id ? '模块负责人 · ' + group.ownerName : group.ownerName }}</span>
-                    <el-button v-if="active && !auth.isViewer && (isPm || (group.id > 0 && group.ownerId === auth.user?.id))" link type="primary" class="group-add" @click="createWork(group.id || null)">新建工作项</el-button>
+
+        <table class="work-table">
+          <thead><tr><th class="col-check"></th><th>任务 / 最新进展</th><th class="col-owner">负责人</th><th class="col-date">{{ filters.status === 'DONE' ? '实际交付' : '截止日' }}</th><th class="col-actions">下一步</th></tr></thead>
+          <tbody v-for="group in groups" :key="group.key">
+            <tr v-if="group.key !== 'flat'" class="group-row">
+              <td colspan="5"><div class="group-cell">
+                <button class="group-toggle" :aria-label="'展开或收起'+group.name" :aria-expanded="!isCollapsed(group)" @click="toggleGroup(group)">{{ isCollapsed(group) ? '▸' : '▾' }}</button>
+                <RouterLink v-if="group.id" :to="'/projects/'+id+'/modules/'+group.id">{{ group.name }}</RouterLink>
+                <span v-else>{{ group.name }}</span>
+                <small>{{ group.nodes.length }}</small>
+                <span v-if="group.id" class="muted group-owner">{{ group.ownerName }}</span>
+                <el-button v-if="active && !auth.isViewer && (isPm || (group.id > 0 && group.ownerId === auth.user?.id))" link type="primary" class="group-add" @click="createWork(group.id || null)">新建任务</el-button>
+              </div></td>
+            </tr>
+            <template v-if="!isCollapsed(group)">
+              <tr v-if="!group.nodes.length" class="empty-row"><td colspan="5" class="muted">{{ group.totalNodes ? '该模块当前无匹配任务' : '还没有任务' }}</td></tr>
+              <tr v-for="node in group.nodes" :key="node.id" class="node-row">
+                <td class="check"><el-checkbox v-if="canEditRow(node)" :model-value="selectedIds.includes(node.id)" :aria-label="`选择 ${node.name}`" @change="toggleRow(node, !!$event)" /></td>
+                <td class="task-content">
+                  <div class="name-cell">
+                    <RouterLink class="task-title" :to="'/nodes/'+node.id">{{ node.name }}</RouterLink>
+                    <el-tag size="small" :type="NODE_STATUS_TYPES[node.status]">{{ NODE_STATUS_LABELS[node.status] }}</el-tag>
+                    <el-tag v-if="hasWorkItemRisk(node,'overdue')" size="small" type="danger">已延期</el-tag>
+                    <el-tag v-if="hasWorkItemRisk(node,'blocked')" size="small" type="warning">受阻</el-tag>
+                    <el-tag v-if="dueToday(node)" size="small" type="warning">今天到期</el-tag>
+                    <RouterLink v-if="group.key==='flat' && node.moduleId" class="muted module-link" :to="'/projects/'+id+'/modules/'+node.moduleId">{{ node.moduleName }}</RouterLink>
                   </div>
+                  <LatestProgress :node="node" />
+                </td>
+                <td class="owner-cell"><TaskPlan field="owner" :node="node" :members="members" :disabled="anyRunning()" @changed="refresh" /></td>
+                <td class="date-cell"><TaskPlan field="date" :node="node" :members="members" :disabled="anyRunning()" @changed="refresh" /></td>
+                <td class="action-cell">
+                  <TaskActions v-if="canEditRow(node)" :node="node" :members="members" :disabled="anyRunning()" @changed="refresh" />
+                  <RouterLink v-else :to="'/nodes/'+node.id">查看详情</RouterLink>
                 </td>
               </tr>
-              <template v-if="!isCollapsed(group)">
-                <tr v-if="!group.nodes.length" class="empty-row"><td colspan="8" class="muted">{{ group.totalNodes ? '暂无未取消的工作项' : '本模块尚未拆分工作项' }}</td></tr>
-                <tr v-for="node in group.nodes" :key="node.id" class="node-row" @click="openNode(node)">
-                  <td class="col-check" @click.stop><el-checkbox v-if="canEditRow(node)" :model-value="selectedIds.includes(node.id)" :aria-label="`选择 ${node.name}`" @change="toggleRow(node, !!$event)" /></td>
-                  <td class="col-name"><div class="name-cell"><el-button link type="primary" @click.stop="openNode(node)">{{ node.name }}</el-button><small class="row-type">{{ WORK_ITEM_TYPE_LABELS[node.type] }}</small></div></td>
-                  <td :class="{ muted: !node.ownerName }">{{ node.ownerName || '未分配' }}</td>
-                  <td><span :class="{ muted: !node.planEnd }">{{ node.planEnd || '待排期' }}</span></td>
-                  <td><el-tag size="small" :type="NODE_STATUS_TYPES[node.status as NodeStatus]">{{ NODE_STATUS_LABELS[node.status as NodeStatus] }}</el-tag></td>
-                  <td><span v-if="node.deliverableTotal">{{ node.deliverableProvided || 0 }}/{{ node.deliverableTotal }} 已提供</span><span v-else class="muted">未设交付要求</span></td>
-                  <td><div class="flags"><el-tag v-if="hasWorkItemRisk(node, 'overdue')" size="small" type="danger">已延期</el-tag><el-tag v-if="hasWorkItemRisk(node, 'blocked')" size="small" type="warning">受阻</el-tag><el-tag v-if="hasWorkItemRisk(node, 'near')" size="small" type="warning">临近</el-tag><span v-if="!hasRisk(node)" class="muted">—</span></div></td>
-                  <td class="col-actions" @click.stop>
-                    <el-dropdown v-if="canEditRow(node)" trigger="click" @command="openEdit($event as EditAction, [node])">
-                      <el-button link type="primary">编辑</el-button>
-                      <template #dropdown><el-dropdown-menu>
-                        <el-dropdown-item command="owner">{{ EDIT_ACTION_LABELS.owner }}</el-dropdown-item>
-                        <el-dropdown-item command="date">{{ EDIT_ACTION_LABELS.date }}</el-dropdown-item>
-                        <el-dropdown-item command="status" :disabled="!statusOptionsFor([node]).length">{{ EDIT_ACTION_LABELS.status }}</el-dropdown-item>
-                        <el-dropdown-item command="move" :disabled="!moveTargetsFor([node]).length">{{ EDIT_ACTION_LABELS.move }}</el-dropdown-item>
-                      </el-dropdown-menu></template>
-                    </el-dropdown>
-                  </td>
-                </tr>
-              </template>
-            </tbody>
-          </table>
-        </div>
+            </template>
+          </tbody>
+        </table>
       </section>
-      <el-dialog v-model="batchDialog" title="批量录入工作项" width="min(560px, calc(100vw - 24px))" :before-close="beforeBatchClose" :close-on-click-modal="!batchSaving" :close-on-press-escape="!batchSaving" :show-close="!batchSaving">
+      <el-dialog v-model="batchDialog" title="批量录入任务" width="min(560px, calc(100vw - 24px))" :before-close="beforeBatchClose" :close-on-click-modal="!batchSaving" :close-on-press-escape="!batchSaving" :show-close="!batchSaving">
         <el-radio-group v-if="isPm" v-model="batchMode" :disabled="batchSaving || batchItems.length > 0" class="batch-target" aria-label="录入模式"><el-radio-button value="titles">普通标题</el-radio-button><el-radio-button value="history">历史成果</el-radio-button></el-radio-group>
         <el-select v-if="allowedTargets.length > 1" v-model="batchTarget" :disabled="batchSaving || batchItems.length > 0" aria-label="录入位置" class="batch-target"><el-option v-for="target in allowedTargets" :key="target.value" :label="target.label" :value="target.value" /></el-select>
         <el-select v-if="batchMode === 'history'" v-model="batchOwnerId" :disabled="batchSaving || batchItems.length > 0" clearable placeholder="选择负责人（进行中必填）" aria-label="历史成果负责人" class="batch-target"><el-option v-for="member in selectableMembers" :key="member.id" :label="member.name" :value="member.id" /></el-select>
-        <el-input v-model="batchText" type="textarea" :rows="6" :disabled="batchItems.length > 0" :placeholder="batchMode === 'history' ? `每行：标题 TAB 实际开始 TAB 实际完成（YYYY-MM-DD），最多 ${BATCH_LIMIT} 行；有完成日期为已完成，否则为进行中` : `每行一个工作项标题，最多 ${BATCH_LIMIT} 行；录入后不设日期`" aria-label="批量标题" />
+        <el-input v-model="batchText" type="textarea" :rows="6" :disabled="batchItems.length > 0" :placeholder="batchMode === 'history' ? `每行：标题 TAB 实际开始 TAB 实际完成（YYYY-MM-DD），最多 ${BATCH_LIMIT} 行；有完成日期为已完成，否则为进行中` : `每行一个任务标题，最多 ${BATCH_LIMIT} 行；录入后不设日期`" aria-label="批量标题" />
         <p class="batch-hint" :class="{ danger: batchRows.length > BATCH_LIMIT || batchInvalid }">共 {{ batchRows.length }} 条<template v-if="batchRows.length > BATCH_LIMIT">，超过 {{ BATCH_LIMIT }} 条上限</template><template v-if="!batchItems.length && batchInvalid">，{{ batchInvalid }} 条有误需修正</template></p>
         <ol v-if="batchPreview.length" class="batch-preview">
           <li v-for="(item, index) in batchPreview" :key="index"><span class="batch-title">{{ item.title || '（无标题）' }}</span><template v-if="item.status"><el-tag size="small" :type="NODE_STATUS_TYPES[item.status]">{{ NODE_STATUS_LABELS[item.status] }}</el-tag><small class="muted">{{ item.actualStart || '—' }} ~ {{ item.actualEnd || '—' }}</small></template><el-tag size="small" :type="item.state === 'success' ? 'success' : item.state === 'failed' ? 'danger' : item.state === 'unknown' ? 'warning' : 'info'">{{ BATCH_STATE_LABELS[item.state] }}</el-tag><small v-if="item.error" class="danger">{{ item.error }}</small></li>
@@ -535,6 +608,7 @@ onBeforeUnmount(() => { window.removeEventListener('beforeunload', onBeforeUnloa
           <el-button v-if="!editStarted" type="primary" :loading="editSaving" :disabled="!editReady" @click="startEdit">确认执行</el-button>
         </template>
       </el-dialog>
+      <ModuleFormDialog v-model="moduleDialog" :project-id="id" :members="members" :default-owner-id="pmId" @saved="refresh" />
       <WorkItemFormDialog v-model="workItemDialog" :project-id="id" :module-id="selectedModuleId" :modules="project.modules" :can-create-project-level="isPm" :members="members" :default-plan-start="project.planStart" :business-date="businessDate" @saved="created" />
       <BugReportDialog v-model="bugDialog" :project-id="id" @saved="refresh" />
     </template>
@@ -542,20 +616,66 @@ onBeforeUnmount(() => { window.removeEventListener('beforeunload', onBeforeUnloa
 </template>
 
 <style scoped>
-.work-head{margin-bottom:16px}.work-summary{display:flex;gap:8px 20px;align-items:center;flex-wrap:wrap;margin-bottom:12px}.work-summary button{padding:0;background:none;border:0;font:inherit;color:inherit;cursor:pointer}.filters-panel{display:flex;gap:10px 12px;align-items:center;flex-wrap:wrap;margin-bottom:12px;padding:12px 16px}.filters-search{display:flex;gap:8px}.filters-search>.el-input{width:200px}.filters-panel>.el-select{width:140px}.flags{display:flex;flex-wrap:wrap;gap:5px}.empty p{color:var(--muted);line-height:1.7}
-.quick-create{display:flex;gap:10px;margin-bottom:12px}.quick-create>.el-select{width:180px;flex:none}.quick-create>.el-input{flex:1;min-width:0}
-.work-list{padding-top:8px}.list-tools{display:flex;justify-content:flex-end;min-height:24px}.table-scroll{overflow-x:auto;max-width:100%}
-.work-table{width:100%;min-width:820px;border-collapse:collapse;font-size:14px}.work-table th{height:40px;padding:0 12px;text-align:left;font-weight:600;color:var(--muted);border-bottom:1px solid var(--el-border-color-lighter)}
-.work-table td{padding:6px 12px;border-bottom:1px solid var(--el-border-color-lighter);vertical-align:middle}.col-name{min-width:220px}.col-owner{width:105px}.col-date{width:115px}.col-status{width:100px}.col-deliver{width:125px}.col-risk{width:130px}
-.group-row td{height:40px;padding:0 12px;background:var(--el-fill-color-light)}.group-cell{display:flex;align-items:center;gap:10px;min-width:0}.group-cell small{color:var(--muted)}.group-owner{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}.group-add{margin-left:auto}
-.group-toggle{display:inline-flex;align-items:center;gap:6px;padding:0;background:none;border:0;font:inherit;font-weight:600;color:inherit;cursor:pointer}.caret{display:inline-block;transition:transform .15s}.caret.open{transform:rotate(90deg)}
-.node-row{cursor:pointer}.node-row td{height:48px}.node-row:hover td{background:var(--el-fill-color-lighter)}.name-cell{display:flex;align-items:baseline;gap:8px;min-width:0}.name-cell .el-button{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}.row-type{color:var(--muted);flex:none}.empty-row td{height:44px}
+.work-toolbar,.tools,.work-summary,.filters-panel,.group-cell,.bulk-bar,.list-tools,.name-cell,.active-filters{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.work-toolbar{justify-content:space-between;margin-bottom:14px}
+.tools .el-button+.el-button,.bulk-bar .el-button+.el-button{margin-left:0}
+.work-summary{gap:4px}
+.work-summary button,.group-toggle{font:inherit;background:none;cursor:pointer;border:0;border-radius:7px;padding:7px 10px;color:#445672}
+.work-summary button:hover,.work-summary button[aria-pressed=true]{background:#e3ecff;color:var(--blue)}
+.work-summary b{margin-left:4px;font-weight:600}
+.filters-panel,.active-filters,.quick-create{margin-bottom:12px}
+.filters-panel{padding:12px}.filters-panel>.el-select,.filters-panel>.el-input{width:165px}
+.quick-create{display:grid;grid-template-columns:minmax(200px,1fr) minmax(100px,155px) minmax(88px,120px) 148px auto;gap:8px;align-items:center}
+.quick-create>*{min-width:0}.quick-create,.date-cell{--el-date-editor-width:100%}.quick-create .el-date-editor{width:100%}.location{overflow-wrap:anywhere;font-size:13px}
+.work-list{padding:6px 16px;overflow-wrap:anywhere}.list-tools{padding:12px 0}
+.work-table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:14px}
+.work-table td,.work-table th{padding:12px 6px;text-align:left}
+.work-table th{font-size:13px;font-weight:500;color:#586a85}.work-table td{border-top:1px solid var(--line)}
+.col-check{width:38px}.col-owner{width:120px}.col-date{width:152px}.col-actions{width:182px}
+.work-table .col-actions,.action-cell>a{text-align:right}
+.action-cell>a{display:block;color:var(--blue)}
+.name-cell{gap:5px 8px}.task-title{font-size:15px;font-weight:600;color:var(--navy)}
+.task-title:hover,.module-link:hover,.group-cell a:hover{color:var(--blue);text-decoration:underline}
+.module-link{font-size:12px}.group-cell{font-weight:600}.group-owner{font-size:13px;font-weight:400}
+.group-row{background:#f6f8fc}.group-row td{padding:5px 8px}
+.group-add{margin-left:auto}.bulk-bar{margin-right:auto}
 .batch-target{width:100%;margin-bottom:10px}.batch-hint{margin:8px 0;color:var(--muted)}.batch-hint.danger,.batch-preview .danger{color:var(--el-color-danger)}.batch-preview{max-height:260px;overflow:auto;margin:0;padding-left:22px}.batch-preview li{display:flex;align-items:center;gap:8px;padding:4px 0}.batch-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.col-check{width:36px}.col-actions{width:70px}.bulk-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-right:auto}.bulk-bar .el-button+.el-button{margin-left:0}
+.bulk-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-right:auto}.bulk-bar .el-button+.el-button{margin-left:0}
 .edit-form{display:flex;flex-direction:column;gap:10px}.edit-form>.el-select,.edit-form .el-date-editor{width:100%}
 .date-field{display:flex;flex-direction:column;gap:6px}.date-diff{flex:none;color:var(--muted);white-space:nowrap}.date-diff.danger{color:var(--el-color-danger)}.quick-unknown{margin-bottom:12px}
-@media(max-width:1100px){.filters-search{flex:1 1 100%}.filters-search>.el-input{flex:1;width:auto;min-width:0}.filters-toggle{flex:none}.filters-panel>.el-select{width:165px}}
-@media(max-width:600px){.work-head{flex-wrap:nowrap;gap:8px}.work-head>div:first-child{flex:1 1 auto}.work-head h1{margin:0}.work-head p{display:none}.work-head .page-actions{width:auto;flex-wrap:nowrap;gap:8px}.work-head .page-actions .el-button+.el-button{margin-left:0}
-  .work-summary{gap:6px 14px;font-size:13px;margin-bottom:10px}.work-summary button{min-height:32px}.filters-panel{padding:10px;margin-bottom:10px}.filters-panel>.el-select{width:100%}
-  .filters-panel :deep(.el-input),.quick-create :deep(.el-input){--el-input-height:44px}.filters-panel :deep(.el-select__wrapper),.quick-create :deep(.el-select__wrapper){min-height:44px}.filters-panel .el-checkbox{height:44px}.quick-create{margin-bottom:10px}.quick-create>.el-select{width:116px}.group-row td{height:44px}.group-toggle{min-height:44px}.group-owner{display:none}}
+
+@media(max-width:1100px){
+  .quick-create{grid-template-columns:minmax(100px,1fr) minmax(90px,1fr) 148px auto}
+  .quick-create>.el-input:first-child{grid-column:1/-1}
+  .col-owner{width:104px}.col-actions{width:172px}.work-list{padding:6px 10px}
+}
+@media(max-width:900px){
+  .work-table,.work-table tbody,.work-table tr:not(.node-row),.work-table td{display:block;width:100%}
+  .work-table td{border:0;padding:0;min-width:0}
+  .work-table thead{display:none}
+  .node-row{display:grid;grid-template-columns:28px 1fr 150px auto;gap:10px;align-items:center;padding:14px 0;border-top:1px solid var(--line)}
+  .task-content{grid-column:2/-1}.owner-cell{grid-column:2}
+  .work-list{padding:0 14px}.group-cell,.empty-row{padding:8px}.group-owner{display:none}
+}
+@media(max-width:650px){
+  .work-summary button,.tools .el-button,.quick-create .el-button,.group-toggle,.group-add,.quick-create :deep(.el-select__wrapper),.quick-create :deep(.el-input__wrapper){min-height:44px}
+  .work-toolbar{gap:6px}.work-summary button{font-size:13px;padding-inline:5px}.work-summary{gap:2px}
+  .active-filters.simple{display:none}
+  .filters-panel>*{width:100%!important}
+  .node-row{grid-template-columns:28px minmax(0,1fr) minmax(135px,1.2fr);gap:8px}
+  .check{grid-column:1;grid-row:1}.task-content{grid-column:2/-1}
+  .owner-cell{grid-column:1/3}.action-cell{grid-column:1/-1}
+  .check :deep(.el-checkbox){min-width:32px;height:44px;justify-content:center}
+  .quick-create{grid-template-columns:minmax(0,1fr) minmax(138px,1fr)}
+  .quick-create:not(.expanded):not(:focus-within){grid-template-columns:minmax(0,1fr) auto}
+  .quick-create:not(.expanded):not(:focus-within)>:not(.quick-title,.add-task){display:none}
+  .quick-create:not(.expanded):not(:focus-within)>.quick-title:first-child{grid-column:1}
+  .quick-create :deep(.el-date-editor){height:44px}
+  .tools :deep(.el-button){min-height:44px}
+  .work-summary b{margin-left:1px}
+  .task-title{display:block;padding:6px 0}
+  .quick-create>.el-button{width:100%}.quick-create .el-date-editor :deep(.el-input__wrapper){padding-inline:6px}
+  .work-list{padding:0 12px}
+  .date-cell :deep(.el-date-editor){height:44px}
+}
 </style>

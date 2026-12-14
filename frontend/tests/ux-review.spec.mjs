@@ -18,8 +18,9 @@ async function setup(page) {
 }
 
 async function openNewDialog(page) {
-  await page.getByRole('button', { name: /新建工作项/ }).first().click()
-  const dialog = page.getByRole('dialog', { name: '新建工作项' })
+  await page.getByRole('button', { name: '更多操作', exact: true }).click()
+  await page.getByRole('menuitem', { name: /新建任务/ }).click()
+  const dialog = page.getByRole('dialog', { name: '新建任务' })
   await expect(dialog).toBeVisible()
   return dialog
 }
@@ -52,8 +53,9 @@ test('项目级草稿在模块固定位置的表单中恢复，保存按模块�
   await descriptionInput(dialog).fill('草稿说明内容')
   await closeKeepingDraft(page, dialog)
 
-  await page.locator('.group-row').filter({ hasText: '订单与支付' }).getByRole('button', { name: '新建工作项' }).click()
-  dialog = page.getByRole('dialog', { name: '新建工作项' })
+  await page.getByRole('button', { name: '按模块', exact: true }).click()
+  await page.locator('.group-row').filter({ hasText: '订单与支付' }).getByRole('button', { name: '新建任务' }).click()
+  dialog = page.getByRole('dialog', { name: '新建任务' })
   await restorePendingDraft(dialog)
   const fixedLocation = formItem(dialog, '所属位置').locator('input')
   await expect(fixedLocation).toHaveValue('订单与支付')

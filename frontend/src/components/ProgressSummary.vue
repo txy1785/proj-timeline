@@ -19,13 +19,13 @@ const extraUnscheduled = computed(() => props.progress.behind ? props.progress.u
           已过计划完成日 <strong>{{ progress.due }}</strong> 项，其中已交付 <strong>{{ progress.dueDone }}</strong> 项
         </p>
         <p v-else-if="today">还没有过计划完成日的工作项。</p>
-        <p class="muted">已登记工作项 {{ progress.total }} 项，已交付 {{ progress.done }} 项<template v-if="extraUnscheduled">，另有 {{ extraUnscheduled }} 项待排期</template>
+        <p class="muted">已登记任务 {{ progress.total }} 项，已交付 {{ progress.done }} 项<template v-if="extraUnscheduled">，另有 {{ extraUnscheduled }} 项待排期</template>
           <RouterLink v-if="progress.behind" class="danger" :to="`/projects/${projectId}/work-items?risk=overdue`">查看延期 →</RouterLink>
         </p>
       </template>
     </div>
     <div v-if="progress.total" class="progress-bars">
-      <div><span>交付进度</span><el-progress :percentage="progress.donePercent" :stroke-width="10" color="#218262" aria-label="已登记工作项交付比例" /></div>
+      <div><span>交付进度</span><el-progress :percentage="progress.donePercent" :stroke-width="10" color="#218262" aria-label="已登记任务交付比例" /></div>
       <div v-if="progress.timePercent !== undefined"><span>时间进度</span><el-progress :percentage="progress.timePercent" :stroke-width="10" color="#8c9bb3" aria-label="时间进度" /></div>
     </div>
   </section>

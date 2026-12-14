@@ -25,14 +25,14 @@ const projectError = computed(() => navigationError.value || (hasProject.value &
 const isPm = computed(() => isProjectManager(auth.user, context.members))
 const roleLabel = computed(() => auth.isAdmin ? '管理员' : auth.isViewer ? '只读观察者' : '项目成员')
 const primaryTabs = [
-  { key: 'overview', label: '概览' }, { key: 'work-items', label: '工作' },
-  { key: 'timeline', label: '计划' }, { key: 'docs', label: '资料' }
+  { key: 'work-items', label: '任务清单' },
+  { key: 'timeline', label: '时间线' }, { key: 'docs', label: '资料' }
 ]
 const moreTabs = [{ key: 'modules', label: '模块' }, { key: 'reports', label: '周报' }, { key: 'settings', label: '设置' }]
 const moreActive = computed(() => activeTab('reports') || activeTab('settings'))
 function activeTab(key: string) {
   if (key === 'modules') return route.path.includes('/modules')
-  if (key === 'work-items') return !!route.meta.nodeParam || route.path.endsWith('/work-items') || route.path.includes('/modules')
+  if (key === 'work-items') return !!route.meta.nodeParam || route.path.endsWith('/overview') || route.path.endsWith('/work-items') || route.path.includes('/modules')
   return route.path.endsWith('/' + key)
 }
 function openMoreTab(key: string) {

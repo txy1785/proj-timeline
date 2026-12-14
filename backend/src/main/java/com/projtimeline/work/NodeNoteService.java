@@ -4,6 +4,7 @@ import com.projtimeline.common.BusinessException;
 import com.projtimeline.data.DataAccess;
 import com.projtimeline.security.PermissionService;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
@@ -30,8 +31,10 @@ public class NodeNoteService {
     private final PermissionService permissions;
     private final Clock clock;
 
-    public NodeNoteService(DataAccess db, PermissionService permissions, Clock clock) {
-        this.db = db; this.permissions = permissions; this.clock = clock;
+    private final WorkService work;
+
+    public NodeNoteService(DataAccess db, PermissionService permissions, Clock clock, WorkService work) {
+        this.db = db; this.permissions = permissions; this.clock = clock; this.work = work;
     }
 
     public List<Map<String, Object>> list(long nodeId) {
@@ -40,12 +43,20 @@ public class NodeNoteService {
     }
 
     /** 已交付/取消的工作项仍可补记录（复盘、说明），归档项目与 VIEWER 由 requireNodeManager 拒绝。 */
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Map<String, Object> add(long nodeId, Map<String, Object> body) {
         permissions.requireNodeManager(nodeId);
         String title = WorkService.noteTitle(body);
         String content = WorkService.noteContent(body);
-        lockNode(nodeId);
+        Map<String, Object> state = lockNode(nodeId);
+        permissions.requireNodeManager(nodeId);
+        if (body.containsKey("block") && !(body.get("block") instanceof Boolean))
+            throw BusinessException.badRequest("block 必须为布尔值");
+        if (Boolean.TRUE.equals(body.get("block"))) {
+            if (!Objects.equals(state.get("status"), text(body, "expectedStatus")) || WorkService.flag(state.get("blocked")))
+                throw BusinessException.conflict("任务状态或受阻标记已变化，请刷新后重试");
+            work.block(nodeId, content);
+        }
         long id = db.insert("INSERT INTO node_notes(node_id,title,author_id,content,created_at) VALUES(:node,:title,:author,:content,:created)",
                 Map.of("node", nodeId, "title", title, "author", permissions.current().id(), "content", content,
                         "created", LocalDateTime.now(clock)));
@@ -85,7 +96,7 @@ public class NodeNoteService {
         return db.one(NOTE_SELECT + " WHERE n.id=:id", Map.of("id", id), "记录不存在");
     }
 
-    private void lockNode(long nodeId) {
-        db.one("SELECT id FROM nodes WHERE id=:id FOR UPDATE", Map.of("id", nodeId), "工作项不存在");
+    private Map<String, Object> lockNode(long nodeId) {
+        return db.one("SELECT id,status,blocked FROM nodes WHERE id=:id FOR UPDATE", Map.of("id", nodeId), "工作项不存在");
     }
 }
