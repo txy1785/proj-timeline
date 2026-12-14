@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
+import static com.projtimeline.common.RequestValues.date;
 import static com.projtimeline.common.RequestValues.text;
 import static com.projtimeline.security.PermissionService.number;
 
@@ -50,13 +51,18 @@ public class NodeNoteService {
         String content = WorkService.noteContent(body);
         Map<String, Object> state = lockNode(nodeId);
         permissions.requireNodeManager(nodeId);
-        if (body.containsKey("block") && !(body.get("block") instanceof Boolean))
-            throw BusinessException.badRequest("block 必须为布尔值");
-        if (Boolean.TRUE.equals(body.get("block"))) {
-            if (!Objects.equals(state.get("status"), text(body, "expectedStatus")) || WorkService.flag(state.get("blocked")))
-                throw BusinessException.conflict("任务状态或受阻标记已变化，请刷新后重试");
-            work.block(nodeId, content);
+        boolean block = selected(body, "block");
+        boolean explain = selected(body, "asOverdueReason");
+        if ((block || explain) && !Objects.equals(state.get("status"), text(body, "expectedStatus")))
+            throw BusinessException.conflict("任务状态已变化，请刷新后重试");
+        if (block && WorkService.flag(state.get("blocked")))
+            throw BusinessException.conflict("任务已受阻，请核对已有原因");
+        if (explain) {
+            if (state.get("planEnd") == null || !Objects.equals(state.get("planEnd"), date(body, "expectedPlanEnd")))
+                throw BusinessException.conflict("截止日已变化，请刷新后核对延期说明");
+            work.overdueReason(nodeId, content);
         }
+        if (block) work.block(nodeId, content);
         long id = db.insert("INSERT INTO node_notes(node_id,title,author_id,content,created_at) VALUES(:node,:title,:author,:content,:created)",
                 Map.of("node", nodeId, "title", title, "author", permissions.current().id(), "content", content,
                         "created", LocalDateTime.now(clock)));
@@ -96,7 +102,13 @@ public class NodeNoteService {
         return db.one(NOTE_SELECT + " WHERE n.id=:id", Map.of("id", id), "记录不存在");
     }
 
+    private static boolean selected(Map<String, Object> body, String key) {
+        if (body.containsKey(key) && !(body.get(key) instanceof Boolean))
+            throw BusinessException.badRequest(key + " 必须为布尔值");
+        return Boolean.TRUE.equals(body.get(key));
+    }
+
     private Map<String, Object> lockNode(long nodeId) {
-        return db.one("SELECT id,status,blocked FROM nodes WHERE id=:id FOR UPDATE", Map.of("id", nodeId), "工作项不存在");
+        return db.one("SELECT id,status,blocked,plan_end FROM nodes WHERE id=:id FOR UPDATE", Map.of("id", nodeId), "工作项不存在");
     }
 }

@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { prepare } from './helpers/task-fixture.mjs'
 
 async function openBug(page) {
-  await page.getByRole('tab', { name: /^Bug / }).click()
+  await page.getByRole('button', { name: /^Bug / }).click()
   await page.getByRole('button', { name: '库存扣减接口', exact: true }).click()
   await expect(page).toHaveURL(/\/nodes\/106\/tasks\/11/)
   await expect(page.getByRole('heading', { name: '库存扣减接口', exact: true })).toBeVisible()
@@ -22,7 +22,7 @@ async function pasteFile(page, name, type, targetSelector = '[role="textbox"][ar
 test('assignee opens Bug, keeps note draft across 409 and saves it independently', async ({ page }) => {
   const state=await prepare(page)
   await page.goto('/nodes/106')
-  await expect(page.getByRole('tab',{name:'功能说明',exact:true})).toHaveAttribute('aria-selected','true')
+  await expect(page.getByRole('heading',{name:'进展记录',exact:true})).toBeVisible()
   await expect(page.getByRole('button',{name:'新建任务',exact:true})).toHaveCount(0)
   await expect(page.getByText('暂无任务 · 0%',{exact:true})).toHaveCount(0)
   await expect(page.getByRole('button',{name:'确认交付',exact:true})).toHaveCount(0)
@@ -361,7 +361,7 @@ test('delivered function keeps Bug editable while closed legacy tasks remain rea
   expect(state.tasks[0].status).toBe('TODO')
   await page.getByRole('button',{name:'返回工作项',exact:true}).click()
   await page.goto('/nodes/106/kanban')
-  await expect(page.getByRole('tab',{name:/历史任务/})).toHaveAttribute('aria-selected','true')
+  await expect(page.getByRole('dialog',{name:/历史任务/})).toBeVisible()
   await page.getByRole('button',{name:'接口联调',exact:true}).click()
   await expect(page.getByRole('heading',{name:'接口联调',exact:true})).toBeVisible()
   await expect(page.getByRole('button',{name:'重新开始',exact:true})).toHaveCount(0)
@@ -417,7 +417,7 @@ test('PM confirms delivery despite unfinished legacy tasks and sends expected wo
   await expect(confirm).toBeEnabled()
   await confirm.click()
   await page.getByRole('button',{name:'确认已交付',exact:true}).click()
-  await expect(page.locator('.node-page-head').getByRole('button',{name:'重新打开',exact:true})).toBeVisible()
+  await expect(page.locator('.node-page-head').getByRole('button',{name:'撤销交付',exact:true})).toBeVisible()
   expect(state.status).toBe('DONE')
   expect(state.tasks[1].status).toBe('TODO')
   expect(state.writes.find(item=>item.path==='/nodes/106/status').body).toEqual({status:'DONE',expectedStatus:'IN_PROGRESS'})
@@ -426,7 +426,8 @@ test('PM confirms delivery despite unfinished legacy tasks and sends expected wo
 test('members report a Bug directly against a delivered function with no repair work-item prerequisite', async ({ page }) => {
   const state=await prepare(page,'USER',6,{closed:true})
   await page.goto('/nodes/106')
-  await page.locator('.node-page-head').getByRole('button',{name:'报告 Bug',exact:true}).click()
+  await page.getByRole('button',{name:/^Bug /}).click()
+  await page.getByRole('button',{name:'报告 Bug',exact:true}).click()
   const dialog=page.getByRole('dialog',{name:'报告 Bug',exact:true})
   await expect(dialog.getByRole('textbox',{name:'关联功能'})).toHaveValue('订单接口开发')
   await dialog.getByLabel('Bug标题',{exact:true}).fill('交付后发现上传失败')
@@ -442,7 +443,7 @@ test('delivery requirements and actual files share the materials tab', async ({ 
   state.deliverables.push({id:1,nodeId:106,projectId:1,name:'接口设计说明',status:'PROVIDED',attachments:[{id:50,title:'接口文档',originalName:'api.txt',sizeBytes:50,version:1,deleted:0},{id:51,title:'联调记录',originalName:'jitiao.txt',sizeBytes:60,version:2,deleted:0},{id:52,title:'测试报告',originalName:'report.txt',sizeBytes:70,version:1,deleted:1},{id:53,title:'验收单',originalName:'accept.txt',sizeBytes:80,version:1,deleted:0}]})
   state.files.push({id:50,projectId:1,ownerType:'NODE',ownerId:106,category:'NODE_DESIGN',categoryName:'功能设计说明',title:'接口文档',originalName:'api.txt',sizeBytes:50,version:1,uploaderId:4,createdAt:'2026-10-27T09:00:00'})
   await page.goto('/nodes/106')
-  await page.getByRole('tab',{name:'交付资料',exact:true}).click()
+  await page.getByRole('button',{name:/^交付资料/}).click()
   await expect(page.getByRole('heading',{name:'验收清单',exact:true})).toBeVisible()
   await expect(page.getByText('接口设计说明',{exact:true})).toBeVisible()
   // 关联文件列展示的是交付记录快照里的文件名；缩到交付面板内，避免与下方文件表格的同名列冲突
@@ -501,7 +502,7 @@ test('delivery requirements entered when publishing need a reason for structural
   expect(createdBody).toMatchObject({name:'库存预警接口',moduleId:2,requirements:['接口文档 v1','联调记录']})
 
   await page.goto('/nodes/200')
-  await page.getByRole('tab',{name:'交付资料',exact:true}).click()
+  await page.getByRole('button',{name:/^交付资料/}).click()
   const panel=page.locator('.deliverable-panel')
   await expect(panel.getByRole('heading',{name:'验收清单',exact:true})).toBeVisible()
   await expect(panel.getByText('接口文档 v1',{exact:true})).toBeVisible()
@@ -511,7 +512,7 @@ test('delivery requirements entered when publishing need a reason for structural
 
   // 进行中：名称与负责人仍可改，但结构调整必须填写原因
   await page.goto('/nodes/106')
-  await page.getByRole('tab',{name:'交付资料',exact:true}).click()
+  await page.getByRole('button',{name:/^交付资料/}).click()
   await expect(panel.getByText('进行中：新增、删除、改名或换负责人需填写调整原因。',{exact:true})).toHaveCount(0)
   await expect(panel.getByRole('button',{name:'新增验收项',exact:true})).toBeVisible()
   await panel.getByRole('button',{name:'编辑',exact:true}).click()
@@ -550,7 +551,7 @@ test('delivery requirements entered when publishing need a reason for structural
   // 已完成：只能改状态，结构与文件全部锁定
   state.status='DONE'
   await page.goto('/nodes/106')
-  await page.getByRole('tab',{name:'交付资料',exact:true}).click()
+  await page.getByRole('button',{name:/^交付资料/}).click()
   await expect(panel.getByText('已结束：只能更新状态。',{exact:true})).toHaveCount(0)
   await expect(panel.getByRole('button',{name:'新增验收项',exact:true})).toHaveCount(0)
   await expect(panel.getByRole('button',{name:'删除',exact:true})).toHaveCount(0)
@@ -585,7 +586,8 @@ test('a failed Bug report preserves its title and description', async ({ page })
   await prepare(page,'USER',6,{closed:true})
   await page.route('**/api/projects/1/bugs',route=>route.fulfill({status:409,json:{code:4090,msg:'负责人已变化，请重试',data:null}}))
   await page.goto('/nodes/106')
-  await page.locator('.node-page-head').getByRole('button',{name:'报告 Bug',exact:true}).click()
+  await page.getByRole('button',{name:/^Bug /}).click()
+  await page.getByRole('button',{name:'报告 Bug',exact:true}).click()
   const dialog=page.getByRole('dialog',{name:'报告 Bug',exact:true})
   await dialog.getByLabel('Bug标题',{exact:true}).fill('仍需保留的Bug')
   await dialog.getByLabel('问题描述（可选）',{exact:true}).fill('完整复现步骤')

@@ -314,21 +314,25 @@ public class WorkService {
         if(expectedStatus!=null && !expectedStatus.isBlank() && !expectedStatus.equals(current))
             throw BusinessException.conflict("工作项状态已变化，请刷新后重试");
         Set<String> allowed = switch (current) {
-            case "NOT_STARTED" -> Set.of("IN_PROGRESS", "CANCELLED");
+            case "NOT_STARTED" -> Set.of("IN_PROGRESS", "DONE", "CANCELLED");
             case "IN_PROGRESS" -> Set.of("DONE", "CANCELLED");
             default -> Set.of();
         };
         if (!allowed.contains(target)) throw BusinessException.conflict("非法工作项状态流转");
-        if ("IN_PROGRESS".equals(target)) requireStartOwner(before);
+        boolean directDelivery = "NOT_STARTED".equals(current) && "DONE".equals(target);
+        // 直接交付必须显式确认未开始，避免把旧客户端或过期表单的状态请求当成确认。
+        if (directDelivery && (!current.equals(expectedStatus) || flag(before.get("blocked"))))
+            throw BusinessException.conflict("请核对任务状态并先解除受阻，再确认交付");
+        if ("IN_PROGRESS".equals(target) || directDelivery) requireStartOwner(before);
         LocalDate today = LocalDate.now(clock);
         Map<String, Object> values = new HashMap<>(); values.put("id", id); values.put("status", target);
         values.put("actualStart", "IN_PROGRESS".equals(target) && before.get("actualStart") == null ? today : before.get("actualStart"));
         values.put("actualEnd", "DONE".equals(target) ? today : null);
-        db.update("UPDATE nodes SET status=:status,actual_start=:actualStart,actual_end=:actualEnd WHERE id=:id", values);
+        updateOne("UPDATE nodes SET status=:status,actual_start=:actualStart,actual_end=:actualEnd WHERE id=:id", values);
         String action = "DONE".equals(target) ? "COMPLETE" : "CANCELLED".equals(target) ? "CANCEL" : "STATUS_CHANGE";
         Map<String, Object> after = new HashMap<>(Map.of("status", target));
-        // 开工即约定生效：把此刻的交付要求整份留作基线，之后的修订日志都能对照它
-        if ("IN_PROGRESS".equals(target))
+        // 短任务可直接交付，未登记开工时在交付时保留约定快照。
+        if ("IN_PROGRESS".equals(target) || directDelivery)
             after.put("requirements", listDeliverables(id).stream().map(WorkService::requirementSnapshot).toList());
         log(id, action, "工作项状态变更为 " + target, Map.of("status", current), after);
         if ("DONE".equals(target)) notifyPm(number(before.get("projectId")), "NODE_DONE", "工作项已完成", "/nodes/" + id);
@@ -364,14 +368,15 @@ public class WorkService {
         log(id, "UNBLOCK", "解除工作项受阻", before, Map.of("blocked", false)); return node(id);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public Map<String, Object> overdueReason(long id, String reason) {
         permissions.requireNodeManager(id); if (reason == null || reason.isBlank()) throw BusinessException.badRequest("reason 不能为空");
-        Map<String, Object> before = db.one("SELECT project_id,module_id,status,plan_end,overdue_reason FROM nodes WHERE id=:id", Map.of("id", id), "工作项不存在");
+        Map<String, Object> before = db.one("SELECT project_id,module_id,status,plan_end,overdue_reason FROM nodes WHERE id=:id FOR UPDATE", Map.of("id", id), "工作项不存在");
+        permissions.requireNodeManager(id);
         LocalDate end = (LocalDate) before.get("planEnd"); String status = Objects.toString(before.get("status"));
         if (!(Set.of("NOT_STARTED", "IN_PROGRESS").contains(status) && end != null && end.isBefore(LocalDate.now(clock)))) throw BusinessException.badRequest("工作项当前未延期");
         if (reason.trim().equals(before.get("overdueReason"))) return node(id);
-        db.update("UPDATE nodes SET overdue_reason=:reason WHERE id=:id", Map.of("id", id, "reason", reason.trim()));
+        updateOne("UPDATE nodes SET overdue_reason=:reason WHERE id=:id", Map.of("id", id, "reason", reason.trim()));
         log(id, "OVERDUE_REASON", "提交延期原因", map("reason", before.get("overdueReason")), Map.of("reason", reason.trim()));
         notifyManagers(number(before.get("projectId")), longOrNull(before.get("moduleId")), "OVERDUE_ALERT", "工作项延期说明已更新", "/nodes/" + id);
         return node(id);

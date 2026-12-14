@@ -7,3 +7,8 @@ import type { User } from '../api/types'
 export function selectableMembers(members: User[]): User[] {
   return members.filter((item) => item.active && item.globalRole !== 'VIEWER')
 }
+
+/** 任务详情和清单按同一候选集判断能否开工；我的任务只传本人。 */
+export function hasAssignableOwner(ownerId: number | null | undefined, members: User[]): boolean {
+  return !!ownerId && selectableMembers(members).some(member => member.id === ownerId)
+}

@@ -10,6 +10,14 @@ export function workItemDraftKey(accountId: number, projectId: number, workItemI
   return `timeline-work-item-draft:${accountId}:${projectId}:${workItemId || 'new'}`
 }
 
+export function progressDraftKey(accountId: number, projectId: number, nodeId: number) {
+  return workItemDraftKey(accountId, projectId, nodeId) + ':progress'
+}
+
+export function useProgressDraft() {
+  return useWorkItemDraft((v): v is string => typeof v === 'string')
+}
+
 /** 只在表单激活且已处理旧草稿（含损坏草稿）后写入；与打开时的基线一致则视为干净并移除存储。 */
 export function useWorkItemDraft<T>(isSnapshot: (value: unknown) => value is T) {
   /** shallowRef 保留泛型 T 原样，ref 会将其解包为 UnwrapRef<T>；草稿整体替换，无需深层响应。 */

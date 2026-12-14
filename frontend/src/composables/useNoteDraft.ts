@@ -1,6 +1,7 @@
 import { computed, reactive } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { NoteRecord } from '../api/types'
+import { progressDraftKey, useProgressDraft } from './useWorkItemDraft'
 
 /** 进展记录草稿由页面持有：记录区块因重新加载或出错卸载时，草稿与离开提示仍然有效。NoteRecords 直接读写 `state`。 */
 export function useNoteDraft() {
@@ -9,7 +10,26 @@ export function useNoteDraft() {
     ? state.title !== state.originalTitle || state.text !== state.originalText
     : state.text.trim().length > 0)
 
+  // 和正文一起存到页面级。详情刷新失败时编辑器会卸载，重试仍须用原草稿快照做条件清理。
+  const quick = useProgressDraft()
+  let originalQuick: ReturnType<typeof quick.captureSubmitted> = null
+  function resumeProgress(accountId: number, projectId: number, nodeId: number) {
+    if (originalQuick || state.text || state.editingId !== null) return
+    quick.start(progressDraftKey(accountId, projectId, nodeId), '')
+    const text = quick.restore()
+    if (text) {
+      state.text = text
+      originalQuick = quick.captureSubmitted(text)
+    }
+  }
+  function clearProgress() {
+    quick.clearSubmitted(originalQuick)
+    originalQuick = null
+    quick.stop()
+  }
+
   function startEdit(note: NoteRecord) {
+    clearProgress()
     state.editingId = note.id
     state.title = note.title || '进展记录.md'
     state.text = note.content
@@ -18,6 +38,8 @@ export function useNoteDraft() {
   }
 
   function reset() {
+    originalQuick = null
+    quick.stop()
     Object.assign(state, { title: '', text: '', editingId: null, originalTitle: '', originalText: '' })
   }
 
@@ -34,6 +56,7 @@ export function useNoteDraft() {
         await ElMessageBox.confirm('当前已不可写入。请先复制草稿保留；关闭后将放弃本次输入。', '未保存的进展记录', {
           type: 'warning', confirmButtonText: '放弃并关闭', cancelButtonText: '返回保留草稿', distinguishCancelAndClose: true
         })
+        clearProgress()
         return true
       } catch { return false }
     }
@@ -42,10 +65,14 @@ export function useNoteDraft() {
         type: 'warning', confirmButtonText: '保存并关闭', cancelButtonText: '放弃并关闭', distinguishCancelAndClose: true
       })
       return await section.save()
-    } catch (action) { return action === 'cancel' }
+    } catch (action) {
+      if (action !== 'cancel') return false
+      clearProgress()
+      return true
+    }
   }
 
-  return { state, hasDraft, startEdit, reset, allowLeave }
+  return { state, hasDraft, startEdit, reset, allowLeave, resumeProgress, clearProgress }
 }
 
 export type NoteDraft = ReturnType<typeof useNoteDraft>

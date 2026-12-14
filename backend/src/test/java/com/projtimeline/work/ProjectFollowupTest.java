@@ -41,12 +41,65 @@ class ProjectFollowupTest {
         assertThatThrownBy(()->f.nodeNotes.add(301,blocked)).isInstanceOf(BusinessException.class);
     }
 
+    private final Map<String,Object> delayAndBlock = Map.of("content","等待环境恢复", "expectedStatus","IN_PROGRESS",
+            "block",true, "asOverdueReason",true, "expectedPlanEnd","2026-10-26");
+
+    @Test void oneNoteCanExplainDelayAndBlockWithoutMovingDates() {
+        f.login(3,"USER");
+        f.nodeNotes.add(101,delayAndBlock);
+        assertThat(f.work.node(101)).containsEntry("overdueReason","等待环境恢复")
+                .containsEntry("blockedReason","等待环境恢复").containsEntry("planEnd",LocalDate.of(2026,10,26));
+        assertThat(f.nodeNotes.list(101)).hasSize(1);
+        assertThat(f.work.logs(101)).hasSize(2);
+    }
+
+    @Test void delayedNoteRejectsStalePlanAndNonOverdueDates() {
+        f.login(3,"USER");
+        f.jdbc.update("UPDATE nodes SET plan_end=DATE '2026-10-25' WHERE id=101");
+        assertThatThrownBy(()->f.nodeNotes.add(101,delayAndBlock)).isInstanceOf(BusinessException.class);
+        f.jdbc.update("UPDATE nodes SET plan_end=DATE '2026-10-27' WHERE id=101");
+        assertThatThrownBy(()->f.nodeNotes.add(101,Map.of("content","还未延期","asOverdueReason",true,
+                "expectedStatus","IN_PROGRESS","expectedPlanEnd","2026-10-27"))).isInstanceOf(BusinessException.class);
+        assertThatThrownBy(()->f.nodeNotes.add(101,Map.of("content","错误类型","asOverdueReason","true")))
+                .isInstanceOf(BusinessException.class);
+        assertThat(f.nodeNotes.list(101)).isEmpty();
+        assertThat(f.work.logs(101)).isEmpty();
+    }
+
+    @Test void directDeliveryUsesBusinessDayAndRetainsUnknownStart() {
+        f.login(3,"USER");
+        f.node(505,10,100L,3,"NOT_STARTED","2026-11-01",false,"直接交付");
+        assertThatThrownBy(()->f.work.changeNodeStatus(505,"DONE")).isInstanceOf(BusinessException.class);
+        assertThat(f.work.changeNodeStatus(505,"DONE","NOT_STARTED")).containsEntry("status","DONE")
+                .containsEntry("actualStart",null).containsEntry("actualEnd",LocalDate.of(2026,10,27));
+        assertThat(f.work.logs(505)).singleElement().satisfies(row->{
+            assertThat(row).containsEntry("action","COMPLETE");
+            assertThat(String.valueOf(row.get("afterValue"))).contains("requirements");
+        });
+        assertThatThrownBy(()->f.work.changeNodeStatus(505,"DONE","NOT_STARTED")).isInstanceOf(BusinessException.class);
+    }
+
+    @Test void directDeliveryRequiresAuthorityOwnerAndNoBlocker() {
+        f.node(505,10,100L,3,"NOT_STARTED","2026-11-01",false,"直接交付");
+        f.login(5,"VIEWER");
+        assertThatThrownBy(()->f.work.changeNodeStatus(505,"DONE","NOT_STARTED")).isInstanceOf(BusinessException.class);
+        f.login(2,"USER");
+        assertThatThrownBy(()->f.work.changeNodeStatus(505,"DONE","NOT_STARTED")).isInstanceOf(BusinessException.class);
+        f.login(3,"USER");
+        f.jdbc.update("UPDATE nodes SET blocked=TRUE WHERE id=505");
+        assertThatThrownBy(()->f.work.changeNodeStatus(505,"DONE","NOT_STARTED")).isInstanceOf(BusinessException.class);
+        f.jdbc.update("UPDATE nodes SET blocked=FALSE,owner_id=NULL WHERE id=505");
+        assertThatThrownBy(()->f.work.changeNodeStatus(505,"DONE","NOT_STARTED")).isInstanceOf(BusinessException.class);
+        assertThat(f.work.logs(505)).isEmpty();
+    }
+
     @Test void failedInsertRollsBackRiskAndAuditInSameTransaction() {
         f.login(3,"USER");
         f.jdbc.execute("ALTER TABLE node_notes ADD CONSTRAINT fail_note CHECK(node_id<>101)");
         var tx = new TransactionTemplate(new DataSourceTransactionManager(Objects.requireNonNull(f.jdbc.getDataSource())));
-        assertThatThrownBy(()->tx.execute(s->f.nodeNotes.add(101,blocked))).isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        assertThatThrownBy(()->tx.execute(s->f.nodeNotes.add(101,delayAndBlock))).isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
         assertThat(f.work.node(101)).containsEntry("blocked",false);
+        assertThat(f.work.node(101).get("overdueReason")).isNull();
         assertThat(f.work.logs(101)).isEmpty();
     }
 
