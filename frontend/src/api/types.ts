@@ -46,4 +46,4 @@ export interface WorkspaceManagement { nodes: NodeItem[]; requests: ChangeReques
 export interface BugRouting { canSubmit: boolean; nodeId?: number; nodeName?: string; ownerId?: number; ownerName?: string; message: string }
 
 export interface WorkspaceDeliveryPage extends PageResponse<NodeItem> { businessDate: string; timeZone: string; counts: { open: number; doing: number; overdue: number; done: number } }
-export interface DeliveryWorkloadPerson { id: number; name: string; deliveryOpenCount: number; deliveryDoingCount: number; deliveryOverdueCount: number; deliveryWeekDueCount: number; openBugCount: number; overdueBugCount: number }
+export interface DeliveryWorkloadPerson { id: number; name: string; deliveryOpenCount: number; deliveryDoneCount?: number; deliveryDoingCount: number; deliveryOverdueCount: number; deliveryWeekDueCount: number; openBugCount: number; overdueBugCount: number }

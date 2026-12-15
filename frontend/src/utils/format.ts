@@ -4,3 +4,26 @@ export function formatDateTime(value?: string): string {
   const match = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/.exec(value)
   return match ? `${match[1]} ${match[2]}` : value
 }
+
+/** 同名成员、分组与系统选项只在有歧义时显示编号，业务值仍使用原 ID。 */
+export function distinctLabels(items: {id:number; name:string}[], reserved: string[] = []) {
+  const seen = new Set(reserved)
+  const ambiguous = new Set<string>()
+  for (const { name } of items) {
+    if (seen.has(name)) ambiguous.add(name)
+    seen.add(name)
+  }
+  const labels = new Map<number, string>()
+  for (const { id, name } of items) {
+    let label = name
+    if (ambiguous.has(name)) {
+      label = `${name} #${id}`
+      // 有人可能直接把「姓名 #编号」作为原名，原名和系统选项都要避开。
+      if (seen.has(label)) label = `${name}（编号 ${id}）`
+      while (seen.has(label)) label += ` #${id}`
+      seen.add(label)
+    }
+    labels.set(id, label)
+  }
+  return labels
+}

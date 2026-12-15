@@ -6,7 +6,8 @@ import { api, ApiError } from '../api/client'
 import type { ChangeRequest, ChangeRequestStatus, User } from '../api/types'
 import { useAuthStore } from '../stores/auth'
 import { useProjectContext } from '../composables/useProjectContext'
-import { formatDateTime } from '../utils/format'
+import { distinctLabels, formatDateTime } from '../utils/format'
+import { memberTasks } from '../utils/member'
 import StageTargetsPanel from '../components/StageTargetsPanel.vue'
 
 const route = useRoute()
@@ -14,6 +15,7 @@ const id = Number(route.params.id)
 const router = useRouter()
 const auth = useAuthStore()
 const { project, members, loading, error, isPm, refresh } = useProjectContext(id)
+const memberNames = computed(() => distinctLabels(members.value, ['全部负责人']))
 const tab = ref('basic')
 const available = ref<User[]>([])
 const requests = ref<ChangeRequest[]>([])
@@ -183,7 +185,18 @@ async function withdraw(row: ChangeRequest) {
           <section class="surface state-section"><div><h2>项目状态 · {{ active ? '进行中' : '已归档' }}</h2><p>归档保留项目与文件历史，并将业务内容设为只读。</p></div><el-button v-if="isPm" :type="active ? 'danger' : 'primary'" plain :loading="busy" @click="changeArchive">{{ active ? '归档项目' : '恢复项目' }}</el-button></section>
         </el-tab-pane>
         <el-tab-pane label="项目成员" name="members">
-          <section v-loading="auxLoading" class="surface"><div class="section-heading"><div><h2>项目成员</h2></div><el-dropdown v-if="canWrite && available.length" :disabled="busy" @command="addMember"><el-button type="primary">添加成员</el-button><template #dropdown><el-dropdown-menu><el-dropdown-item v-for="person in available" :key="person.id" :command="person.id">{{ person.name }} · {{ GLOBAL_LABELS[person.globalRole] }}</el-dropdown-item></el-dropdown-menu></template></el-dropdown><span v-else-if="canWrite && !auxLoading" class="muted">暂无可添加账号</span></div><el-alert v-if="auxiliaryError" :title="auxiliaryError" type="error" :closable="false"><el-button link type="primary" @click="loadAuxiliary">重试</el-button></el-alert><el-table :data="members"><el-table-column prop="name" label="成员" min-width="140"><template #default="scope">{{ scope.row.name }} <el-tag v-if="!scope.row.active" size="small" type="info">已停用</el-tag></template></el-table-column><el-table-column label="账号类型" width="140"><template #default="scope">{{ GLOBAL_LABELS[scope.row.globalRole as User['globalRole']] }}</template></el-table-column><el-table-column label="项目职务" width="140"><template #default="scope">{{ scope.row.projectRole === 'PM' ? '项目经理' : '项目成员' }}</template></el-table-column><el-table-column v-if="canWrite" label="操作" min-width="190"><template #default="scope"><template v-if="scope.row.projectRole !== 'PM'"><el-button v-if="scope.row.active && scope.row.globalRole !== 'VIEWER'" link type="primary" :disabled="busy" @click="transfer(scope.row)">转交项目经理</el-button><el-button link type="danger" :disabled="busy" @click="removeMember(scope.row)">移出</el-button></template></template></el-table-column></el-table></section>
+          <section v-loading="auxLoading" class="surface"><div class="section-heading"><div><h2>项目成员</h2></div><el-dropdown v-if="canWrite && available.length" :disabled="busy" @command="addMember"><el-button type="primary">添加成员</el-button><template #dropdown><el-dropdown-menu><el-dropdown-item v-for="person in available" :key="person.id" :command="person.id">{{ person.name }} · {{ GLOBAL_LABELS[person.globalRole] }}</el-dropdown-item></el-dropdown-menu></template></el-dropdown><span v-else-if="canWrite && !auxLoading" class="muted">暂无可添加账号</span></div><el-alert v-if="auxiliaryError" :title="auxiliaryError" type="error" :closable="false"><el-button link type="primary" @click="loadAuxiliary">重试</el-button></el-alert>
+            <el-table :data="members">
+              <el-table-column prop="name" label="成员" min-width="182">
+                <template #default="{ row }">
+                  <div class="member-cell">
+                    <span>{{ memberNames.get(row.id) }}</span>
+                    <el-tag v-if="!row.active" size="small" type="info">已停用</el-tag>
+                    <RouterLink :to="memberTasks(id, row.id)" :aria-label="'查看'+memberNames.get(row.id)+'的项目进度'">查看进度</RouterLink>
+                  </div>
+                </template>
+              </el-table-column>
+              <el-table-column label="账号类型" width="140"><template #default="scope">{{ GLOBAL_LABELS[scope.row.globalRole as User['globalRole']] }}</template></el-table-column><el-table-column label="项目职务" width="140"><template #default="scope">{{ scope.row.projectRole === 'PM' ? '项目经理' : '项目成员' }}</template></el-table-column><el-table-column v-if="canWrite" label="操作" min-width="190"><template #default="scope"><template v-if="scope.row.projectRole !== 'PM'"><el-button v-if="scope.row.active && scope.row.globalRole !== 'VIEWER'" link type="primary" :disabled="busy" @click="transfer(scope.row)">转交项目经理</el-button><el-button link type="danger" :disabled="busy" @click="removeMember(scope.row)">移出</el-button></template></template></el-table-column></el-table></section>
         </el-tab-pane>
         <el-tab-pane label="阶段目标" name="targets">
           <StageTargetsPanel :project="project" :can-manage="canWrite" @saved="reload" />
@@ -198,6 +211,10 @@ async function withdraw(row: ChangeRequest) {
 </template>
 
 <style scoped>
+.member-cell{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;overflow-wrap:anywhere}
+.member-cell a{color:var(--blue);font-size:13px;min-height:36px;display:inline-flex;align-items:center}
+.member-cell a:hover{text-decoration:underline}
+@media(max-width:650px){.member-cell a{min-height:44px}}
 .group-settings{color:var(--blue);font-size:14px}
 .section-gap{margin-bottom:20px}.settings-surface{max-width:980px}.state-section{max-width:980px}.settings-surface h2{margin-top:0}.section-heading,.state-section{display:flex;justify-content:space-between;align-items:center;gap:20px}.section-heading{margin-bottom:20px}.section-heading h2,.state-section h2{margin:0}.section-heading p,.state-section p{line-height:1.7;margin:8px 0 0}.state-section{margin-top:20px}.state-section p{color:var(--muted)}.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}.request-meta{display:flex;align-items:center;gap:14px;flex-wrap:wrap}.request-meta strong{font-size:20px}.request-meta p{width:100%;color:var(--muted);margin:0 0 16px}.request-text{white-space:pre-wrap;line-height:1.8;padding:15px;background:var(--el-fill-color-light);border-radius:8px}.changed-value{color:var(--blue);font-weight:600}.drawer-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:28px}.settings-tabs :deep(.el-tabs__content){overflow:visible}.page-actions{align-items:center}
 @media(max-width:600px){.form-grid{grid-template-columns:1fr;gap:0}.section-heading,.state-section{align-items:flex-start;flex-wrap:wrap}.section-heading>.el-select{width:100%!important}}

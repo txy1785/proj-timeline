@@ -73,10 +73,10 @@ async function retry() { context.reset(); await resolveProject() }
       <nav aria-label="工作空间">
         <RouterLink v-if="!auth.isViewer" to="/work"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18H5zM8 7h8M8 11h8M8 15h5" /></svg><span class="nav-label">我的工作</span></RouterLink>
         <RouterLink to="/projects"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h7l2-3h9v16H3zM3 9h18" /></svg><span class="nav-label">项目</span></RouterLink>
+        <RouterLink to="/workload" title="成员进度" aria-label="成员进度"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1a6 5 0 0 1 6-5h2a6 5 0 0 1 6 5v1M16 5a3.5 3.5 0 0 1 0 6M18 14a5 5 0 0 1 3 5"/></svg><span class="nav-label">成员进度</span></RouterLink>
         <RouterLink to="/notifications"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 17h14l-2-3V9a5 5 0 0 0-10 0v5zM10 21h4" /></svg><span class="nav-label">通知</span><span v-if="app.context?.unreadCount" class="unread-badge" aria-label="未读通知">{{app.context.unreadCount}}</span></RouterLink>
       </nav>
       <nav class="sidebar-secondary" aria-label="更多工具">
-        <RouterLink to="/workload"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V11h4v10M10 21V3h4v18M16 21v-7h4v7" /></svg><span class="nav-label">人员负载</span></RouterLink>
         <RouterLink v-if="auth.isAdmin" to="/admin/users"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21H3v-3c0-4 13-4 13 0zM13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0M18 5h4M20 3v4" /></svg><span class="nav-label">账号管理</span></RouterLink>
       </nav>
       <div class="sidebar-user"><span class="avatar" aria-hidden="true">{{auth.user?.name.slice(0,1)}}</span><div class="nav-label"><strong>{{auth.user?.name}}</strong><small>{{roleLabel}}</small></div><el-button text aria-label="退出登录" @click="logout">退出</el-button></div>
@@ -85,8 +85,8 @@ async function retry() { context.reset(); await resolveProject() }
       <nav class="drawer-nav" aria-label="工作空间">
         <RouterLink v-if="!auth.isViewer" to="/work" @click="drawerOpen=false">我的工作</RouterLink>
         <RouterLink to="/projects" @click="drawerOpen=false">项目</RouterLink>
+        <RouterLink to="/workload" @click="drawerOpen=false">成员进度</RouterLink>
         <RouterLink to="/notifications" @click="drawerOpen=false">通知<span v-if="app.context?.unreadCount" class="unread-badge" aria-label="未读通知">{{app.context.unreadCount}}</span></RouterLink>
-        <RouterLink to="/workload" @click="drawerOpen=false">人员负载</RouterLink>
         <RouterLink v-if="auth.isAdmin" to="/admin/users" @click="drawerOpen=false">账号管理</RouterLink>
       </nav>
       <div class="drawer-user"><div><strong>{{auth.user?.name}}</strong><small>{{roleLabel}}</small></div><el-button class="drawer-logout" aria-label="退出登录" @click="logout">退出</el-button></div>
@@ -132,6 +132,12 @@ async function retry() { context.reset(); await resolveProject() }
 .drawer-user { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--el-border-color-lighter); }
 .drawer-user small { display: block; color: var(--el-text-color-secondary); }
 .drawer-logout { min-height: 44px; }
+
+@media (min-width: 851px) and (max-width: 1100px) {
+  .sidebar nav a { flex-direction: column; padding: 9px 0; gap: 5px; }
+  .sidebar nav .nav-label { display: block; font-size: 12px; line-height: 1.4; }
+  .sidebar { overflow-y: auto; }
+}
 
 @media (max-width: 850px) {
   .app-shell { display: block; }

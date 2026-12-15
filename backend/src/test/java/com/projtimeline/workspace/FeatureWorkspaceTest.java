@@ -40,6 +40,52 @@ class FeatureWorkspaceTest {
         assertThat(f.workspace.deliveries("OPEN",null,null,null,null,null,false,Integer.MAX_VALUE,100).list()).isEmpty();
     }
 
+    @Test void recentDeliveriesRespectActualDatesBeforePagingAndDoNotLeakAcrossProjects() {
+        f.login(1, "USER");
+        f.node(501,10,100L,3,"DONE","2026-10-26",false,"先交付");
+        f.node(502,10,null,3,"DONE","2026-10-22",false,"后交付");
+        f.node(503,10,null,3,"DONE","2026-10-24",false,"同日交付");
+        f.node(504,20,null,3,"DONE","2026-10-24",false,"私有项目");
+        f.node(505,30,null,3,"DONE","2026-10-24",false,"归档项目");
+        f.node(506,10,null,2,"DONE","2026-10-24",false,"其他负责人");
+        f.jdbc.update("UPDATE nodes SET actual_end=DATE '2026-10-25' WHERE id=501");
+        f.jdbc.update("UPDATE nodes SET actual_end=DATE '2026-10-26' WHERE id BETWEEN 502 AND 506");
+        var recent=f.workspace.deliveries("DONE",null,null,3L,null,null,false,1,2);
+        assertThat(recent.list()).extracting(row->row.get("id")).containsExactly(503L,502L);
+        assertThat(recent.total()).isEqualTo(4);
+        assertThat(f.workspace.deliveries("DONE",null,null,3L,null,null,false,2,2).list())
+                .extracting(row->row.get("id")).containsExactly(501L,103L);
+        assertThat(memberProgress(3)).containsEntry("done",4L).containsEntry("open",1L).containsEntry("overdue",1L);
+        f.login(6,"ADMIN");
+        assertThat(memberProgress(3)).containsEntry("done",5L);
+        assertThat(deliveries("DONE",3L).list()).extracting(row->row.get("id"))
+                .containsExactly(504L,503L,502L,501L,103L);
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String,Long> memberProgress(long id) {
+        var people=(List<Map<String,Object>>)f.reporting.workload(null).get("people");
+        var member=people.stream().filter(row->((Number)row.get("id")).longValue()==id).findFirst().orElseThrow();
+        return Map.of("open", ((Number)member.get("deliveryOpenCount")).longValue(),
+                "done", ((Number)member.get("deliveryDoneCount")).longValue(),
+                "overdue", ((Number)member.get("deliveryOverdueCount")).longValue());
+    }
+
+    @Test void nextTasksPrioritizeRiskThenUpcomingStartOrDueDateWithUndatedLast() {
+        f.login(1,"USER");
+        for (int id=510; id<=514; id++) f.node(id,10,null,3,"NOT_STARTED","2026-11-10",false,"待安排"+id);
+        f.jdbc.update("UPDATE nodes SET plan_start=NULL, plan_end=NULL WHERE id=510");
+        f.jdbc.update("UPDATE nodes SET plan_start=NULL, plan_end=DATE '2026-10-29' WHERE id=511");
+        f.jdbc.update("UPDATE nodes SET plan_start=DATE '2026-10-27' WHERE id=512");
+        f.jdbc.update("UPDATE nodes SET plan_end=DATE '2026-10-26' WHERE id=513");
+        f.jdbc.update("UPDATE nodes SET plan_start=DATE '2026-10-28',plan_end=NULL WHERE id=514");
+        var first=f.workspace.deliveries("OPEN","NOT_STARTED",null,3L,null,null,false,1,3);
+        assertThat(first.list()).extracting(row->row.get("id")).containsExactly(513L,512L,514L);
+        assertThat(first.counts()).containsEntry("done",1L).containsEntry("open",6L).containsEntry("doing",1L);
+        assertThat(f.workspace.deliveries("OPEN","NOT_STARTED",null,3L,null,null,false,2,3).list())
+                .extracting(row->row.get("id")).containsExactly(511L,510L);
+    }
+
     @Test void bugScopeIncludesDeliveredOriginsButExcludesCancelledArchivedAndPrivate(){
         f.jdbc.update("UPDATE tasks SET kind='BUG',related_node_id=103 WHERE id=1001");
         f.jdbc.update("UPDATE tasks SET kind='BUG',related_node_id=104 WHERE id=1002");
@@ -69,6 +115,7 @@ class FeatureWorkspaceTest {
         for(Map<String,Object> person:people){
             long id=((Number)person.get("id")).longValue();
             assertThat(((Number)person.get("deliveryOpenCount")).longValue()).isEqualTo(deliveries("OPEN",id).total());
+            assertThat(((Number)person.get("deliveryDoneCount")).longValue()).isEqualTo(deliveries("DONE",id).total());
             assertThat(((Number)person.get("deliveryDoingCount")).longValue()).isEqualTo(f.workspace.deliveries("OPEN","IN_PROGRESS",null,id,null,null,false,1,100).total());
             assertThat(((Number)person.get("deliveryOverdueCount")).longValue()).isEqualTo(f.workspace.deliveries("OPEN",null,null,id,null,null,true,1,100).total());
             assertThat(((Number)person.get("deliveryWeekDueCount")).longValue()).isEqualTo(f.workspace.deliveries("OPEN",null,null,id,null,LocalDate.of(2026,10,27),false,1,100).total());

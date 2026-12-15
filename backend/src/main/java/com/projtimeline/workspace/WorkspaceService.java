@@ -159,11 +159,27 @@ public class WorkspaceService {
         if(status!=null){where+=" AND n.status=:status";params.put("status",status);}
         long total=db.count("SELECT COUNT(*) "+NODE_FROM+where,params);
         List<Map<String,Object>> rows=db.list(NODE_COLUMNS + ", " + NodeProgressSql.COLUMNS + NODE_FROM + NodeProgressSql.LATEST + where
-                + " ORDER BY CASE WHEN " + overdueCondition + " OR (" + open + " AND n.blocked=1) THEN 0 "
-                + "WHEN n.status='DONE' THEN 3 WHEN n.plan_end IS NULL THEN 2 ELSE 1 END,"
-                + "CASE WHEN n.plan_end IS NULL THEN 1 ELSE 0 END,n.plan_end,n.id LIMIT :offset,:size",params);
+                + " ORDER BY " + deliveryOrder(scope, status, open, overdueCondition) + " LIMIT :offset,:size",params);
         rows.forEach(projects::decorateNode);
         return new WorkspaceDeliveryPage(rows,total,page,size,today,clock.getZone().getId(),counts);
+    }
+
+    // 在数据库分页之前排序，避免跨页漏掉最近交付或即将开工的任务。
+    private static String deliveryOrder(String scope, String status, String open, String overdueCondition) {
+        if ("DONE".equals(scope)) {
+            return "CASE WHEN n.actual_end IS NULL THEN 1 ELSE 0 END, n.actual_end DESC, n.id DESC";
+        }
+        if ("OPEN".equals(scope) && "NOT_STARTED".equals(status)) {
+            return """
+                    CASE WHEN n.plan_end<:today OR n.blocked=1 THEN 0
+                         WHEN n.plan_start IS NULL AND n.plan_end IS NULL THEN 2 ELSE 1 END,
+                    CASE WHEN n.plan_start>=:today AND (n.plan_end IS NULL OR n.plan_start<n.plan_end)
+                         THEN n.plan_start ELSE COALESCE(n.plan_end,n.plan_start) END, n.id
+                    """;
+        }
+        return "CASE WHEN " + overdueCondition + " OR (" + open + " AND n.blocked=1) THEN 0 "
+                + "WHEN n.status='DONE' THEN 3 WHEN n.plan_end IS NULL THEN 2 ELSE 1 END,"
+                + "CASE WHEN n.plan_end IS NULL THEN 1 ELSE 0 END,n.plan_end,n.id";
     }
 
     public WorkspaceTaskPage bugs(String requestedScope,String requestedStatus,Long projectId,Long assigneeId,

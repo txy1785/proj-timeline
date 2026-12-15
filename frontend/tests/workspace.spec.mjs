@@ -82,7 +82,7 @@ test('an assigned Bug can be resolved after its source feature was delivered, wh
 test('workload counts drill into delivery and Bug lists using matching owner, week and overdue filters',async ({page})=>{
   const state=await prepareWorkspace(page)
   await page.goto('/workload')
-  await expect(page.getByRole('heading',{name:'人员负载',exact:true})).toBeVisible()
+  await expect(page.getByRole('heading',{name:'成员进度',exact:true})).toBeVisible()
   const row=page.getByRole('row').filter({has:page.getByRole('cell',{name:'钱工',exact:true})})
   await row.getByRole('button',{name:'1',exact:true}).nth(3).click()
   let dialog=page.getByRole('dialog',{name:'钱工 · 本周计划交付',exact:true})

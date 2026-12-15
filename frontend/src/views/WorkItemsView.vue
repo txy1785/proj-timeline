@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, reactive, ref, watch } from 'vue'
-import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter, type LocationQuery } from 'vue-router'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter, type LocationQuery, type LocationQueryRaw } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import { api } from '../api/client'
 import { errorText, isDefiniteFailure, UNKNOWN_HINT, useTaskEntryGuard } from '../composables/useTaskEntryGuard'
@@ -12,7 +12,7 @@ import { canEditModule, isWorkItemManager, taskGroupTargets } from '../utils/per
 import { NODE_STATUS_LABELS, NODE_STATUS_TYPES, hasWorkItemRisk, taskGroupLabels, workItemCounts } from '../utils/workItem'
 import { compareOptionalDates } from '../utils/date'
 import { scheduleProgress } from '../utils/progress'
-import { selectableMembers as assignable } from '../utils/member'
+import { memberFilter, selectableMembers as assignable } from '../utils/member'
 import TaskActions from '../components/TaskActions.vue'
 import TaskPlan from '../components/TaskPlan.vue'
 import LatestProgress from '../components/LatestProgress.vue'
@@ -45,20 +45,34 @@ const allNodes = computed(() => [...(project.value?.modules.flatMap(module => mo
 const hasManagement = computed(() => isPm.value || allNodes.value.some(node => isWorkItemManager(auth.user, members.value, node)) || project.value?.modules.some(module => canEditModule(auth.user, members.value, module)))
 const canReportBug = computed(() => !auth.isViewer && active.value && allNodes.value.some(node => node.status !== 'CANCELLED'))
 const filtersOpen = ref(false)
-const progress = computed(() => scheduleProgress(allNodes.value, businessDate.value, project.value))
+// 负责人决定整个页面的统计范围，状态、关键词和分组只筛选下方的任务。
+const personal = computed(() => filters.owner !== 'all')
+const ownerNodes = computed(() => personal.value
+  ? allNodes.value.filter(node => String(node.ownerId) === filters.owner && !!node.ownerId)
+  : allNodes.value)
+const progress = computed(() => scheduleProgress(ownerNodes.value, businessDate.value, personal.value ? undefined : project.value))
 const manager = computed(() => members.value.find(member => member.projectRole === 'PM'))
 const dueToday = (node: NodeItem) => !!businessDate.value && isOpen(node) && node.planEnd === businessDate.value
-const scopes = computed(() => [
-  { label: '未交付', count: progress.value.total - progress.value.done, patch: {} },
-  { label: '逾期', count: progress.value.behind, patch: {risk:'overdue'} },
-  { label: '受阻', count: progress.value.blocked || 0, patch: {risk:'blocked'} },
-  { label: '今天到期', count: allNodes.value.filter(dueToday).length, patch: {pending:'today'} },
-  { label: '待排期', count: progress.value.unscheduled || 0, patch: {pending:'unscheduled'} },
-  { label: '未分配', count: allNodes.value.filter(n => isOpen(n) && !n.ownerId).length, patch: {pending:'unassigned'} },
-  { label: '已交付', count: progress.value.done, patch: {status:'DONE'} }
-])
+const scopes = computed(() => {
+  const tasks = ownerNodes.value
+  const open = progress.value.total - progress.value.done
+  const doing = tasks.filter(node => node.status === 'IN_PROGRESS').length
+  return [
+    { label: '未交付', count: open, patch: {} },
+    ...(personal.value ? [
+      { label: '进行中', count: doing, patch: {status:'IN_PROGRESS'} },
+      { label: '未开始', count: open - doing, patch: {status:'NOT_STARTED'} }
+    ] : []),
+    { label: '逾期', count: progress.value.behind, patch: {risk:'overdue'} },
+    { label: '受阻', count: progress.value.blocked || 0, patch: {risk:'blocked'} },
+    { label: '今天到期', count: tasks.filter(dueToday).length, patch: {pending:'today'} },
+    { label: '待排期', count: progress.value.unscheduled || 0, patch: {pending:'unscheduled'} },
+    ...(!personal.value ? [{ label: '未分配', count: tasks.filter(n => isOpen(n) && !n.ownerId).length, patch: {pending:'unassigned'} }] : []),
+    { label: '已交付', count: progress.value.done, patch: {status:'DONE'} }
+  ]
+})
 function selected(patch: Partial<typeof filters>) {
-  const expected = {...defaultFilters(), ...patch}
+  const expected = {...defaultFilters(), owner:filters.owner, ...patch}
   return (Object.keys(expected) as (keyof typeof filters)[]).every(k => filters[k] === expected[k])
 }
 const filtering = computed(() => !selected({}))
@@ -69,10 +83,9 @@ function priority(node: NodeItem) {
   if (dueToday(node)) return 1
   return node.planEnd ? 2 : 3
 }
-const filteredNodes = computed(() => allNodes.value.filter(node => {
+const filteredNodes = computed(() => ownerNodes.value.filter(node => {
   if (filters.q && !`${node.name} ${node.description || ''}`.toLowerCase().includes(filters.q.trim().toLowerCase())) return false
   if (filters.module !== 'all' && (filters.module === 'project' ? !!node.moduleId : node.moduleId !== Number(filters.module))) return false
-  if (filters.owner !== 'all' && node.ownerId !== Number(filters.owner)) return false
   if (filters.status === 'OPEN' ? !isOpen(node) : filters.status === 'ALL' ? node.status === 'CANCELLED' : node.status !== filters.status) return false
   if (filters.mine && !isWorkItemManager(auth.user, members.value, node)) return false
   if (filters.risk && !['NOT_STARTED', 'IN_PROGRESS'].includes(node.status)) return false
@@ -132,9 +145,10 @@ function applyQuery(query: LocationQuery) {
   grouped.value = query.group === 'module'
   if (RISKS.includes(String(query.risk))) filters.risk = String(query.risk)
   if (PENDINGS.includes(String(query.pending))) filters.pending = String(query.pending)
-  if (Number(query.ownerId) > 0) filters.owner = String(query.ownerId)
+  filters.owner = memberFilter(query)
+  if (personal.value && filters.pending === 'unassigned') filters.pending = ''
   if (query.moduleId) filters.module = String(query.moduleId)
-  if (query.status === 'ALL') filters.status = 'ALL'
+  if (query.status === 'ALL' || query.status === 'DONE') filters.status = query.status
   filtersOpen.value = advanced.value
 }
 function restoreState() {
@@ -152,20 +166,32 @@ function restoreState() {
 if (!restoreState()) applyQuery(route.query)
 watch(() => route.query, (query, previous) => {
   if (restoreState()) return
-  // 切换展示方式时保留用户正在使用的搜索、负责人及风险条件。
-  if (query.group!==previous.group && Object.keys({...previous,...query}).every(key=>key==='group' || query[key]===previous[key])) {
+  // 切换展示方式或成员时，保留搜索、状态和筛选。已选具体成员时不再筛未分配。
+  const changes = Object.keys({...previous,...query}).filter(key => query[key] !== previous[key])
+  const leavingUnassigned = changes.includes('ownerId') && previous.pending === 'unassigned' && query.pending === undefined
+  if (changes.length && changes.every(key => key === 'group' || key === 'ownerId' || (key === 'pending' && leavingUnassigned))) {
     grouped.value = query.group==='module'
+    filters.owner = memberFilter(query)
+    if (personal.value && filters.pending==='unassigned') filters.pending = ''
     clearCollapsed()
   } else applyQuery(query)
 })
+function setOwner(value: string) {
+  const query: LocationQueryRaw = { ...route.query, ownerId: value === 'all' ? undefined : value }
+  if (value !== 'all' && query.pending === 'unassigned') delete query.pending
+  void router.replace({ query })
+}
 function setGrouped(value:boolean) {
   return router.replace({query:{...route.query,group:value?'module':undefined}})
 }
 // 同步清除旧折叠，避免排队的回调再清空刚从历史项恢复的折叠。
 watch(filters, clearCollapsed, {flush:'sync'})
 async function setScope(patch: Partial<typeof filters>) {
-  if (Object.keys(route.query).some(key=>key!=='group')) await router.replace({path:route.path,query:grouped.value?{group:'module'}:{}})
-  Object.assign(filters, defaultFilters(), patch)
+  const owner = filters.owner
+  if (Object.keys(route.query).some(key => key !== 'group' && key !== 'ownerId')) {
+    await router.replace({query:{ group:route.query.group, ownerId:route.query.ownerId }})
+  }
+  Object.assign(filters, defaultFilters(), { owner }, patch)
   clearCollapsed()
   filtersOpen.value = false
 }
@@ -429,7 +455,9 @@ onBeforeRouteUpdate(() => { saveState() })
   <div v-loading="loading">
     <el-alert v-if="error" :title="error" type="error" :closable="false"><el-button link type="primary" @click="refresh">重新加载</el-button></el-alert>
     <template v-if="project">
-      <ProjectOverviewView :project="project" :manager="manager" :today="businessDate" :progress="progress" :can-manage="isPm && active" />
+      <ProjectOverviewView
+        :project="project" :manager="manager" :today="businessDate" :progress="progress" :can-manage="isPm && active"
+        :members="members" :owner="filters.owner" :disabled="anyRunning()" @update:owner="setOwner" />
       <div class="work-toolbar">
         <div class="work-summary" role="group" aria-label="任务范围">
           <button v-for="scope in scopes" :key="scope.label" :aria-pressed="selected(scope.patch)" @click="setScope(scope.patch)">
@@ -464,16 +492,15 @@ onBeforeRouteUpdate(() => { saveState() })
             <el-option v-for="module in project.modules" :key="module.id" :label="groupLabels.get(module.id)" :value="String(module.id)" />
             <el-option label="未分组" value="project" />
           </el-select>
-          <el-select v-model="filters.owner" aria-label="负责人"><el-option label="全部负责人" value="all" /><el-option v-for="member in members" :key="member.id" :label="member.name" :value="String(member.id)" /></el-select>
           <el-select v-model="filters.status" aria-label="任务状态"><el-option label="未交付" value="OPEN" /><el-option label="全部状态（不含已取消）" value="ALL" /><el-option v-for="(label, status) in NODE_STATUS_LABELS" :key="status" :label="label" :value="status" /></el-select>
           <el-select v-model="filters.risk" clearable placeholder="全部风险" aria-label="风险"><el-option label="逾期或受阻" value="exception" /><el-option label="已逾期" value="overdue" /><el-option label="受阻" value="blocked" /><el-option label="临近到期" value="near" /></el-select>
-          <el-select v-model="filters.pending" clearable placeholder="全部待处理" aria-label="待处理"><el-option label="今天到期" value="today" /><el-option label="待排期" value="unscheduled" /><el-option label="未分配" value="unassigned" /></el-select>
+          <el-select v-model="filters.pending" clearable placeholder="全部待处理" aria-label="待处理"><el-option label="今天到期" value="today" /><el-option label="待排期" value="unscheduled" /><el-option v-if="!personal" label="未分配" value="unassigned" /></el-select>
           <el-checkbox v-if="hasManagement" v-model="filters.mine">我的管理范围</el-checkbox>
 
           <el-button link type="primary" @click="resetFilters">清除筛选</el-button>
       </section>
       <div v-else-if="advanced || filtering" class="active-filters" :class="{simple:!advanced}">
-        <span v-if="advanced">筛选结果 {{ filteredNodes.length }} / {{ allNodes.length }} 项</span>
+        <span v-if="advanced">筛选结果 {{ filteredNodes.length }} / {{ ownerNodes.length }} 项</span>
         <el-button link type="primary" @click="resetFilters">清除筛选</el-button>
       </div>
       <div v-if="active && !auth.isViewer && (allowedTargets.length || quickAdd?.hasDraft)" v-show="!!contextTarget || quickAdd?.needsTarget">
@@ -487,8 +514,11 @@ onBeforeRouteUpdate(() => { saveState() })
         <RouterLink :to="'/nodes/'+justCreated.id">查看刚添加的任务 →</RouterLink>
       </el-alert>
       <section v-if="!groups.length" class="surface empty">
-        <h2>{{ filtering ? '当前筛选下没有任务' : progress.total ? '已登记任务全部交付' : allNodes.length ? '现有任务均已取消' : '还没有任务' }}</h2>
-        <p v-if="!filtering && active && !canCreateWorkItem && !auth.isViewer">可联系项目经理{{ manager?.name }}安排任务。</p>
+        <h2 v-if="personal && !members.some(member=>String(member.id)===filters.owner)">当前项目中找不到该成员</h2>
+        <h2 v-else-if="personal && !filtering && !progress.total">该成员在本项目暂无有效任务</h2>
+        <h2 v-else>{{ filtering ? '当前筛选下没有任务' : progress.total ? '已登记任务全部交付' : ownerNodes.length ? '现有任务均已取消' : '还没有任务' }}</h2>
+        <p v-if="!personal && !filtering && active && !canCreateWorkItem && !auth.isViewer">可联系项目经理{{ manager?.name }}安排任务。</p>
+        <el-button v-if="personal" @click="setOwner('all')">查看全部负责人</el-button>
         <el-button v-if="!filtering && progress.done" @click="setScope({status:'DONE'})">查看已交付任务</el-button>
         <RouterLink v-if="!allNodes.length && active && isPm" :to="'/projects/'+id+'/settings?tab=members'">添加成员</RouterLink>
       </section>
@@ -515,12 +545,12 @@ onBeforeRouteUpdate(() => { saveState() })
                 </button>
                 <span v-else class="group-spacer" aria-hidden="true"></span>
                 <RouterLink v-if="group.id" class="group-name" :to="'/projects/'+id+'/modules/'+group.id">{{ group.name }}</RouterLink>
-                <RouterLink v-else-if="filters.module!=='project'" class="group-name" :to="'/projects/'+id+'/work-items?moduleId=project&status=ALL'">未分组</RouterLink>
+                <RouterLink v-else-if="filters.module!=='project'" class="group-name" :to="{path:'/projects/'+id+'/work-items',query:{moduleId:'project',status:'ALL',ownerId:route.query.ownerId}}">未分组</RouterLink>
                 <span v-else>未分组</span>
                 <span v-if="group.id" class="muted group-owner">负责人 {{ group.ownerName || '未分配' }}</span>
-                <span v-if="group.counts.total" class="group-count">已交付 {{ group.counts.done }}/{{ group.counts.total }}</span>
+                <span v-if="group.counts.total" class="group-count">{{personal?'全组':''}}已交付 {{ group.counts.done }}/{{ group.counts.total }}</span>
                 <span v-else-if="!group.nodes.length" class="group-count">{{ group.totalNodes ? '任务均已取消' : '还没有任务' }}</span>
-                <span v-if="group.overdue" class="group-late">{{ group.overdue }} 项逾期</span>
+                <span v-if="group.overdue" class="group-late">{{personal?'全组 ':''}}{{ group.overdue }} 项逾期</span>
                 <el-button v-if="active && allowedTargets.some(target => target.value === (group.id ? String(group.id) : 'project'))" link type="primary" class="group-add" @click="createWork(group.id || null)">新建任务</el-button>
               </div></td>
             </tr>
