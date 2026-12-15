@@ -23,7 +23,7 @@ const projectLevelCount = computed(() => workItemCounts(project.value?.projectWo
       </header>
       <section v-if="!project.modules.length" class="surface empty">
         <h2>还没有功能模块</h2>
-        <p>不分组也可以直接在任务清单添加任务。</p>
+        <p>在「任务」页可以直接添加任务，无需分组。</p>
         <el-button v-if="isPm && active" type="primary" @click="moduleDialog = true">建立首个模块</el-button>
       </section>
       <div v-else class="module-grid">

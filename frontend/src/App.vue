@@ -25,7 +25,7 @@ const projectError = computed(() => navigationError.value || (hasProject.value &
 const isPm = computed(() => isProjectManager(auth.user, context.members))
 const roleLabel = computed(() => auth.isAdmin ? '管理员' : auth.isViewer ? '只读观察者' : '项目成员')
 const primaryTabs = [
-  { key: 'work-items', label: '任务清单' },
+  { key: 'work-items', label: '任务' },
   { key: 'timeline', label: '时间线' },
   { key: 'docs', label: '资料' },
   { key: 'reports', label: '每周进展' }
@@ -92,10 +92,20 @@ async function retry() { context.reset(); await resolveProject() }
       <div class="drawer-user"><div><strong>{{auth.user?.name}}</strong><small>{{roleLabel}}</small></div><el-button class="drawer-logout" aria-label="退出登录" @click="logout">退出</el-button></div>
     </el-drawer>
     <main class="content">
-      <div class="app-topbar"><el-button class="menu-button" aria-label="打开菜单" :aria-expanded="drawerOpen" @click="drawerOpen=true">菜单</el-button><span class="topbar-crumbs"><RouterLink to="/projects">{{hasProject?'项目':'工作空间'}}</RouterLink><template v-if="project"> / <RouterLink :to="`/projects/${project.id}/overview`">{{project.name}}</RouterLink></template></span><span class="muted">{{app.businessDate || '业务日期加载中'}} <span v-if="project&&isPm" class="role-chip">项目经理</span></span></div>
+      <div class="app-topbar">
+        <el-button class="menu-button" aria-label="打开菜单" :aria-expanded="drawerOpen" @click="drawerOpen=true">菜单</el-button>
+        <span class="topbar-crumbs">
+          <RouterLink to="/projects">{{hasProject?'项目':'工作空间'}}</RouterLink>
+          <template v-if="project">
+            / <RouterLink class="project-name" :to="`/projects/${project.id}/overview`">{{project.name}}</RouterLink>
+            <span v-if="route.meta.nodeParam && !route.params.taskId" aria-current="page">/ 任务详情</span>
+          </template>
+        </span>
+        <span class="muted">{{app.businessDate || '业务日期加载中'}} <span v-if="project&&isPm" class="role-chip">项目经理</span></span>
+      </div>
       <el-alert v-if="app.error" :title="`业务日期与通知读取失败：${app.error}`" type="warning" :closable="false" show-icon><el-button link @click="app.refresh">重新读取</el-button></el-alert>
       <nav v-if="project" class="project-tabs" aria-label="当前项目">
-        <RouterLink v-for="tab in primaryTabs" :key="tab.key" :to="`/projects/${project.id}/${tab.key}`" :class="{selected:activeTab(tab.key)}" :aria-current="activeTab(tab.key)?'page':undefined">{{tab.label}}</RouterLink>
+        <RouterLink v-for="tab in primaryTabs" :key="tab.key" :to="`/projects/${project.id}/${tab.key}`" :class="{selected:activeTab(tab.key)}" :aria-current="activeTab(tab.key) ? (route.meta.nodeParam ? 'location' : 'page') : undefined">{{tab.label}}</RouterLink>
         <RouterLink class="project-settings" :to="`/projects/${project.id}/settings`" :class="{selected:activeTab('settings')}" :aria-current="activeTab('settings')?'page':undefined">
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.4"/><circle cx="15" cy="17" r="2.4"/></svg>
           {{ isPm ? '成员与设置' : '项目信息' }}
@@ -112,6 +122,8 @@ async function retry() { context.reset(); await resolveProject() }
 
 <style scoped>
 .menu-button { display: none; }
+.topbar-crumbs { display:flex; align-items:center; gap:5px; min-width:0; white-space:nowrap; }
+.topbar-crumbs .project-name { display:block; overflow:hidden; text-overflow:ellipsis; }
 .project-settings{margin-left:auto;display:flex;align-items:center;gap:6px}
 .project-settings svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round}
 .drawer-nav { display: flex; flex-direction: column; gap: 4px; }
@@ -127,8 +139,9 @@ async function retry() { context.reset(); await resolveProject() }
   .content { margin-left: 0; min-width: 0; }
   .app-topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
   .menu-button { display: inline-flex; min-height: 44px; min-width: 44px; }
-  .topbar-crumbs { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .topbar-crumbs { flex: 1 1 140px; }
   .topbar-crumbs a { display: inline-flex; align-items: center; min-height: 44px; }
+  .topbar-crumbs .project-name { line-height:44px; }
   .project-tabs { justify-content:space-between; gap:0; overflow:visible; }
   .project-tabs > a { display:flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;padding:0 2px;font-size:clamp(12px,3.7vw,14px);margin:0; }
   .project-settings svg{display:none}

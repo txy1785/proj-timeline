@@ -77,6 +77,91 @@ test('work item manager writes, edits and deletes named Markdown records with pa
   await expect(page.locator('.task-note')).toHaveCount(0)
 })
 
+test('单项详情标明当前位置，创建记录直接显示中文，任务入口返回项目清单', async ({ page }) => {
+  const state = await prepare(page, 'USER', 2)
+  await mockNodeNotes(page, state, 2)
+  const task = state.project().modules[0].nodes[0]
+  task.logs = [{
+    id: 1, action: 'CREATE', detail: '创建工作项', userName: '管理员', createdAt: '2026-10-23T11:02:00',
+    beforeValue: {}, afterValue: JSON.stringify({ name: '多轮面试', type: 'FEATURE', futureField: { extra: '内部数据' } })
+  }]
+  await page.route('**/api/nodes/106', route => route.fulfill({ json: { code: 0, data: task } }))
+  await page.setViewportSize({ width: 1097, height: 883 })
+  await page.goto('/nodes/106')
+  await page.getByRole('heading', { name: task.name, exact: true }).waitFor()
+  const tab = page.getByRole('navigation', { name: '当前项目' }).getByRole('link', { name: '任务', exact: true })
+  await expect(tab).toHaveAttribute('aria-current', 'location')
+  await expect(page.locator('.topbar-crumbs [aria-current]')).toHaveText('/ 任务详情')
+  const entry = page.locator('.node-log')
+  await expect(entry).not.toBeVisible()
+  await page.locator('.activity > summary').click()
+  await expect(entry.locator('strong')).toHaveText('创建任务')
+  await expect(entry.locator('dt')).toHaveText(['名称', '类型'])
+  await expect(entry.locator('dd')).toHaveText(['多轮面试', '功能开发'])
+  await expect(entry.locator('time')).toHaveText('2026-10-23 11:02')
+  await expect(entry).not.toContainText(/→|—|before|after|FEATURE|内部数据|futureField/)
+  await expect(entry.locator('pre,details')).toHaveCount(0)
+  await tab.click()
+  await expect(page).toHaveURL('/projects/1/work-items')
+  await expect(tab).toHaveAttribute('aria-current', 'page')
+  await expect(page.locator('.work-table .task-title')).toHaveCount(2)
+  await expect(page.locator('.topbar-crumbs')).not.toContainText('任务详情')
+  expect(state.writes).toEqual([])
+})
+
+test('操作记录只比较已改字段，兼容日期数组、交付要求和不完整的历史数据', async ({ page }) => {
+  const state = await prepare(page, 'VIEWER', 6)
+  await mockNodeNotes(page, state, 6)
+  const task = state.project().modules[0].nodes[0]
+  task.logs = [
+    { id: 5, action: 'RESCHEDULE', detail: '更新工作项',
+      beforeValue: { type: 'TEST', planStart: '2026-10-22', planEnd: [2026,10,23], ownerId: 4, description: '旧说明' },
+      afterValue: { type: 'TEST', start: [2026,10,22], end: '2026-11-02', owner: 2, description: null } },
+    { id: 4, action: 'STATUS_CHANGE', detail: '工作项状态变更为 IN_PROGRESS', beforeValue: { status: 'NOT_STARTED' },
+      afterValue: { status: 'IN_PROGRESS', requirements: [{ name: '验收单', status: 'PROVIDED', ownerId: 4, attachmentIds: [22] }] } },
+    { id: 3, action: 'COMPLETE', detail: '工作项状态变更为 DONE', beforeValue: {status: 'IN_PROGRESS'}, afterValue: {status: 'DONE'} },
+    { id: 2, action: 'DELIVERABLE_DELETE', detail: '删除交付物', beforeValue: { name: '验收单' }, afterValue: { reason: '取消验收' } },
+    { id: 1, action: 'CREATE', detail: '创建项目级工作项', beforeValue: null, afterValue: '{invalid}' }
+  ]
+  await page.route('**/api/nodes/106', route => route.fulfill({ json: { code: 0, data: task } }))
+  await page.setViewportSize({ width: 320, height: 800 })
+  await page.goto('/nodes/106?tab=activity')
+  await page.getByRole('heading', { name: task.name, exact: true }).waitFor()
+  const entries = page.locator('.node-log')
+  await expect(entries.first()).toBeVisible()
+  await expect(entries.first().locator('dt')).toHaveText(['说明', '负责人', '截止日'])
+  await expect(entries.first().locator('dd')).toContainText([/旧说明.*已清空/, /赵工.*李经理/, /2026-10-23.*2026-11-02/])
+  await expect(entries.nth(1)).toContainText(/未开始.*进行中.*验收单.*已提供.*赵工.*#22/s)
+  await expect(entries.nth(2).locator('strong')).toContainText('已交付')
+  await expect(entries.nth(3).locator('dd')).toHaveText(['验收单', '取消验收'])
+  await expect(entries.last().locator('dl')).toHaveCount(0)
+  await expect(page.locator('.activity')).not.toContainText(/invalid|IN_PROGRESS|PROVIDED|attachmentIds|DONE|\[2026/)
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+  expect(state.writes).toEqual([])
+})
+
+test('同名改派和移动以编号区分，交付要求只改状态时仍能认出对象', async ({page}) => {
+  const state = await prepare(page, 'USER', 2)
+  await mockNodeNotes(page, state, 2)
+  const task = state.project().modules[0].nodes[0]
+  task.logs = [
+    {id: 3, action: 'RESCHEDULE', detail: '更新工作项',
+      beforeValue: {ownerId: 4, ownerName: '小王'}, afterValue: {owner: 6, ownerName: '小王'}},
+    {id: 2, action: 'RESCHEDULE', detail: '移动工作项',
+      beforeValue: {moduleId: null}, afterValue: {moduleId: 3, moduleName: '项目任务'}},
+    {id: 1, action: 'DELIVERABLE_UPDATE', detail: '更新交付物',
+      beforeValue: {name: '测试报告', status: 'WANTED'}, afterValue: {name: '测试报告', status: 'PROVIDED'}}
+  ]
+  await page.route('**/api/nodes/106', route => route.fulfill({ json: { code: 0, data: task } }))
+  await page.goto('/nodes/106?tab=activity')
+  await page.getByRole('heading', { name: task.name, exact: true }).waitFor()
+  const entries = page.locator('.node-log')
+  await expect(entries.nth(0).locator('dd')).toHaveText(/小王 #4.*小王 #6/)
+  await expect(entries.nth(1).locator('dd')).toHaveText(/项目任务.*项目任务 #3/)
+  await expect(entries.nth(2).locator('strong')).toHaveText('更新交付物「测试报告」')
+  await expect(entries.nth(2).locator('dd')).toHaveText(/待提供.*已提供/)
+})
+
 test('unsaved work item record blocks leaving until the user decides', async ({ page }) => {
   const state = await prepare(page, 'USER', 2)
   await mockNodeNotes(page, state, 2)
@@ -84,7 +169,7 @@ test('unsaved work item record blocks leaving until the user decides', async ({ 
   const draft = page.getByRole('textbox', { name: '进展内容' })
   await draft.click()
   await draft.pressSequentially('还没保存')
-  await page.getByRole('navigation', { name: '当前项目' }).getByRole('link', { name: '任务清单', exact: true }).click()
+  await page.getByRole('navigation', { name: '当前项目' }).getByRole('link', { name: '任务', exact: true }).click()
   const prompt = page.getByRole('dialog', { name: '未保存的进展记录' })
   await expect(prompt).toBeVisible()
   await prompt.getByRole('button', { name: '放弃并关闭', exact: true }).click()
