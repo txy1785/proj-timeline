@@ -263,7 +263,7 @@ function viewPanel(key?:Panel) {
 function returnToList() {
   const path = '/projects/' + node.value?.projectId
   const previous = window.history.state?.back?.split('?')[0]
-  if (['/work', path + '/work-items',path + '/timeline',path + '/overview'].includes(previous)) router.back()
+  if (['/work', '/workload', path + '/work-items',path + '/timeline',path + '/overview'].includes(previous)) router.back()
   else void router.push(path + '/work-items')
 }
 function reportBug() { if (canReportBug.value && !nodeActionsBusy.value) bugDialog.value = true }
