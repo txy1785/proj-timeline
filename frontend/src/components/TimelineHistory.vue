@@ -44,7 +44,7 @@ function planLabel(node:NodeItem) {
         <li v-for="node in day.tasks" :key="node.id">
           <RouterLink :to="'/nodes/'+node.id">{{node.name}}</RouterLink>
           <small v-if="node.moduleId"><RouterLink :to="'/projects/'+projectId+'/modules/'+node.moduleId">{{node.moduleName}}</RouterLink></small>
-          <small v-else>项目任务</small>
+          <small v-else>未分组</small>
           <small v-if="node.deliverableTotal">资料 {{node.deliverableProvided || 0}}/{{node.deliverableTotal}}</small>
           <small v-if="planLabel(node)">{{planLabel(node)}}</small>
           <small>{{node.ownerName || '未分配'}}</small>
@@ -69,7 +69,7 @@ function planLabel(node:NodeItem) {
       <li v-for="node in cancelled" :key="node.id">
         <RouterLink :to="'/nodes/'+node.id">{{node.name}}</RouterLink>
         <small v-if="node.moduleId"><RouterLink :to="'/projects/'+projectId+'/modules/'+node.moduleId">{{node.moduleName}}</RouterLink></small>
-        <small v-else>项目任务</small>
+        <small v-else>未分组</small>
         <small>{{planLabel(node)}}</small>
       </li>
     </ul>

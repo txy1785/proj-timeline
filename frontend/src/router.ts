@@ -11,7 +11,8 @@ const router = createRouter({
     { path: '/projects/:id', redirect: to => `/projects/${to.params.id}/overview` },
     { path: '/projects/:id/work-items', alias: '/projects/:id/overview', component: () => import('./views/WorkItemsView.vue'), meta: { projectParam: 'id' } },
     { path: '/projects/:id/timeline', component: () => import('./views/TimelineView.vue'), meta: { projectParam: 'id' } },
-    { path: '/projects/:id/modules', component: () => import('./views/ModulesView.vue'), meta: { projectParam: 'id' } },
+    // 旧模块列表和通知链接直接进入任务的分组视图，保留筛选和单组深链。
+    { path: '/projects/:id/modules', redirect: to => ({ path: `/projects/${to.params.id}/work-items`, query: { ...to.query, group: 'module' } }) },
     { path: '/projects/:projectId/modules/:moduleId', component: () => import('./views/ModuleDetailView.vue'), meta: { projectParam: 'projectId' } },
     { path: '/nodes/:id', component: () => import('./views/NodeDetailView.vue'), meta: { nodeParam: 'id' } },
     { path: '/nodes/:nodeId/tasks/:taskId', component: () => import('./views/TaskDetailView.vue'), meta: { nodeParam: 'nodeId' } },

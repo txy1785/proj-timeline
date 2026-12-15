@@ -199,7 +199,7 @@ test('指定或清空负责人后选模块，均保留手动选择',async({page}
   await owner.hover()
   await owner.locator('.el-select__clear').click()
   await target.click()
-  await page.getByRole('option',{name:'项目任务'}).click()
+  await page.getByRole('option',{name:'未分组'}).click()
   await expect(owner).toContainText('未分配')
   await title.fill('差异核对')
   await title.press('Enter')
@@ -228,13 +228,13 @@ test('无开始日保留截止标记，未排期仍显示受阻，详情直接�
   await expect(page.getByRole('dialog',{name:'编辑任务'}).getByText('计划开始日期',{exact:true})).toBeVisible()
 })
 
-test('模块页项目任务全交付时直达全部未取消项目任务',async({page})=>{
+test('分组视图中未分组任务全交付时可打开未取消的任务',async({page})=>{
   const state=await prepare(page,'USER',2)
   const project=state.project()
   project.projectWorkItems[0].status='DONE'
   await page.route('**/api/projects/1/timeline',route=>reply(route,project))
   await page.goto('/projects/1/modules')
-  await page.getByRole('link',{name:/查看项目任务/}).click()
+  await page.getByRole('link',{name:/未分组$/}).click()
   await expect(page.locator('.task-title')).toHaveText(['原功能工作项'])
   await expect(page.locator('.task-content')).toContainText('已交付')
 })

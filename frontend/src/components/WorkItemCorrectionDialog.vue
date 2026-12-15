@@ -4,12 +4,12 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import { api, ApiError } from '../api/client'
 import type { ModuleItem, NodeItem, User } from '../api/types'
-import { isProjectManager, isWorkItemManager } from '../utils/permissions'
-import { NODE_STATUS_LABELS } from '../utils/workItem'
+import { isProjectManager, isWorkItemManager, taskGroupTargets } from '../utils/permissions'
+import { NODE_STATUS_LABELS, taskGroupLabels } from '../utils/workItem'
 import { useAuthStore } from '../stores/auth'
 
 type CorrectionMode = 'delivery' | 'reopen' | 'dates' | 'move'
-// 时间线接口返回的模块不带 projectId
+// 时间线接口返回的分组不带 projectId
 type CorrectionModule = Omit<ModuleItem, 'projectId'> & { projectId?: number | null }
 
 const props = defineProps<{
@@ -24,7 +24,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: boolean]; saved: [node: 
 
 const REASON_MAX = 500
 const PROJECT_TARGET = 'project'
-const titles: Record<CorrectionMode, string> = { delivery: '补记交付', reopen: '重新打开任务', dates: '修正实际日期', move: '移动工作项' }
+const titles: Record<CorrectionMode, string> = { delivery: '补记交付', reopen: '重新打开任务', dates: '修正实际日期', move: '移动到分组' }
 
 const auth = useAuthStore()
 const form = reactive({ reason: '', actualStart: '' as string | null, actualEnd: '' as string | null, target: '' })
@@ -39,38 +39,32 @@ const refreshRequested = ref(false)
 const currentUser = computed(() => auth.user)
 const isPm = computed(() => isProjectManager(currentUser.value, props.members))
 
-// 目标模块：PM 可移入任意模块或项目级；模块负责人只能移入自己负责的模块
-const moveTargets = computed(() => {
-  const currentModuleId = props.node.moduleId ?? null
-  const options = props.modules
-    .filter(module => (module.projectId == null || module.projectId === props.node.projectId) && module.id !== currentModuleId)
-    .filter(module => isPm.value || module.ownerId === currentUser.value?.id)
-    .map(module => ({ value: String(module.id), label: `${module.name}（负责人：${module.ownerName}）` }))
-  if (isPm.value && currentModuleId !== null) options.unshift({ value: PROJECT_TARGET, label: '项目级（不归属模块）' })
-  return options
-})
+const moveTargets = computed(() => taskGroupTargets(currentUser.value, props.members, props.node.projectId, props.modules, [props.node])
+  .map(option => ({ value: option.value, label: option.value === PROJECT_TARGET ? option.label : `${option.label}（负责人 ${option.ownerName}）` })))
 
 const delivery = computed(() => props.mode === 'delivery')
 const withDates = computed(() => delivery.value || props.mode === 'dates')
 const needsEnd = computed(() => delivery.value || props.node.status === 'DONE')
 const denial = computed(() => {
-  if (props.node.projectStatus !== 'ACTIVE') return '项目未处于进行中，不能修正工作项'
+  if (props.node.projectStatus !== 'ACTIVE') return '项目未处于进行中，不能修正任务'
   if (props.mode === 'move') return moveDenial()
   if (!isPm.value) return '只有项目经理可以执行此操作'
-  if (props.mode === 'reopen' && props.node.status !== 'DONE') return '只有已完成的工作项可以重新打开'
-  if (props.mode === 'dates' && !['DONE', 'IN_PROGRESS'].includes(props.node.status)) return '只有进行中或已完成的工作项可以修正实际日期'
+  if (props.mode === 'reopen' && props.node.status !== 'DONE') return '只有已完成的任务可以重新打开'
+  if (props.mode === 'dates' && !['DONE', 'IN_PROGRESS'].includes(props.node.status)) return '只有进行中或已完成的任务可以修正实际日期'
   if (delivery.value && !['NOT_STARTED','IN_PROGRESS'].includes(props.node.status)) return '仅未开始或进行中的任务可补记交付'
   if (withDates.value && !props.businessDate) return '业务日期尚未加载，暂时无法修正实际日期，请刷新页面后重试'
   return ''
 })
 
 function moveDenial(): string {
-  if (!isWorkItemManager(currentUser.value, props.members, props.node)) return '只有项目经理、模块负责人或工作项负责人可以移动'
-  if (!moveTargets.value.length) return '没有你可以移入的目标位置'
+  if (!isWorkItemManager(currentUser.value, props.members, props.node)) return '只有项目经理、分组负责人或任务负责人可以移动'
+  if (!moveTargets.value.length) return '没有可选的目标分组'
   return ''
 }
 
-const sourceLabel = computed(() => props.node.moduleId ? props.node.moduleName || `模块 #${props.node.moduleId}` : '项目级')
+const sourceLabel = computed(() => props.node.moduleId
+  ? taskGroupLabels(props.modules).get(props.node.moduleId) || props.node.moduleName || `分组 #${props.node.moduleId}`
+  : '未分组')
 const targetLabel = computed(() => moveTargets.value.find(option => option.value === form.target)?.label ?? '')
 
 const dirty = computed(() => {
@@ -122,16 +116,16 @@ function validateReason(): string {
 }
 
 function validateTarget(): string {
-  if (!form.target) return '请选择目标位置'
-  return moveTargets.value.some(option => option.value === form.target) ? '' : '所选目标位置已不可用，请重新选择'
+  if (!form.target) return '请选择目标分组'
+  return moveTargets.value.some(option => option.value === form.target) ? '' : '所选目标分组已不可用，请重新选择'
 }
 
 function validateDates() {
   const start = form.actualStart || ''
   const end = needsEnd.value ? form.actualEnd || '' : ''
   const result = { actualStart: '', actualEnd: '' }
-  if (!needsEnd.value && !start) result.actualStart = '进行中的工作项必须填写实际开始日期'
-  if (needsEnd.value && !end) result.actualEnd = '已完成的工作项必须填写实际完成日期'
+  if (!needsEnd.value && !start) result.actualStart = '进行中的任务必须填写实际开始日期'
+  if (needsEnd.value && !end) result.actualEnd = '已完成的任务必须填写实际完成日期'
   if (start > props.businessDate) result.actualStart = '实际开始日期不能晚于业务日期'
   if (end > props.businessDate) result.actualEnd = '实际完成日期不能晚于业务日期'
   if (start && end && start > end && !result.actualEnd) result.actualEnd = '实际完成日期不能早于实际开始日期'
@@ -178,7 +172,7 @@ function datesPayload(reason: string) {
 
 function handleError(error: unknown) {
   const message = error instanceof Error ? error.message : '保存失败'
-  if (error instanceof ApiError && error.status === 409) staleMessage.value = message || '工作项已被修改'
+  if (error instanceof ApiError && error.status === 409) staleMessage.value = message || '任务已被修改'
   else formError.value = message || '保存失败'
 }
 
@@ -221,7 +215,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', warnBeforeUnloa
       <span>当前状态：{{ NODE_STATUS_LABELS[node.status] }}</span>
     </div>
     <el-alert v-if="denial" class="correction-alert" type="warning" :title="denial" :closable="false" show-icon />
-    <el-alert v-if="staleMessage" class="correction-alert" type="error" title="工作项已被他人修改" :closable="false" show-icon>
+    <el-alert v-if="staleMessage" class="correction-alert" type="error" title="任务已被他人修改" :closable="false" show-icon>
       <p>{{ staleMessage }}</p>
       <p>已填写的内容已保留，请刷新最新数据并核对后再提交。</p>
       <el-button size="small" :disabled="saving" @click="refreshLatest">刷新最新数据</el-button>
@@ -229,7 +223,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', warnBeforeUnloa
     <el-alert v-if="formError" class="correction-alert" type="error" :title="formError" :closable="false" show-icon />
 
     <el-form label-position="top" :disabled="saving || !!denial" @submit.prevent>
-      <p v-if="mode === 'reopen'" class="correction-hint">将把已完成的工作项重新打开，以便继续处理。</p>
+      <p v-if="mode === 'reopen'" class="correction-hint">将把已完成的任务重新打开，以便继续处理。</p>
 
       <template v-else-if="withDates">
         <el-form-item label="实际开始日期" :required="!needsEnd" :error="errors.actualStart">
@@ -242,25 +236,25 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', warnBeforeUnloa
             v-model="form.actualEnd" type="date" value-format="YYYY-MM-DD"
             :disabled-date="isFutureDate" placeholder="选择日期" clearable />
         </el-form-item>
-        <p v-else class="correction-hint">进行中的工作项不填写实际完成日期。</p>
+        <p v-else class="correction-hint">进行中的任务不填写实际完成日期。</p>
       </template>
 
       <template v-else>
-        <el-form-item label="目标位置" required :error="errors.target">
-          <el-select v-model="form.target" placeholder="选择目标位置" class="correction-select">
+        <el-form-item label="目标分组" required :error="errors.target">
+          <el-select v-model="form.target" placeholder="选择目标分组" class="correction-select">
             <el-option v-for="option in moveTargets" :key="option.value" :value="option.value" :label="option.label" />
           </el-select>
         </el-form-item>
         <div class="correction-preview">
           <span>{{ sourceLabel }} → {{ targetLabel || '未选择' }}</span>
-          <span>负责人保持不变：{{ node.ownerName || '未分配' }}</span>
+          <span>负责人不变，仍为 {{ node.ownerName || '未分配' }}</span>
         </div>
       </template>
 
       <el-form-item label="原因" required :error="errors.reason">
         <el-input
           v-model="form.reason" type="textarea" :rows="3" :maxlength="REASON_MAX" show-word-limit
-          placeholder="说明本次修正的原因" />
+          :placeholder="mode === 'move' ? '为什么调整分组？' : '说明本次修正的原因'" />
       </el-form-item>
     </el-form>
 

@@ -54,7 +54,7 @@ const rows = computed(() => {
   return nodes.value.map<TimelineTask>(node => {
     if (counts.get(node.name)===1) return node
     const suffix = locations.get(key(node))===1 ? '' : ' #'+node.id
-    const name=node.name+' · '+(node.moduleName || '项目任务')+suffix
+    const name=node.name+' · '+(node.moduleName || '未分组')+suffix
     return {...node,name:node.name+suffix,planNode:{...node,name}}
   })
 })

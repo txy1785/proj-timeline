@@ -22,7 +22,7 @@ test('time progress is clamped and omitted without a project end date', () => {
 })
 
 test('all cancelled work has no verdict to report', () => {
-  expect(scheduleVerdict(scheduleProgress([node('CANCELLED', '2026-10-01')], '2026-10-27')).label).toBe('尚无有效工作项')
+  expect(scheduleVerdict(scheduleProgress([node('CANCELLED', '2026-10-01')], '2026-10-27')).label).toBe('尚无有效任务')
 })
 
 test('delivered percent matches backend rounding and never shows 100 before everything is delivered', () => {

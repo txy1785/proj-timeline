@@ -105,7 +105,7 @@ async function retry() { context.reset(); await resolveProject() }
       </div>
       <el-alert v-if="app.error" :title="`业务日期与通知读取失败：${app.error}`" type="warning" :closable="false" show-icon><el-button link @click="app.refresh">重新读取</el-button></el-alert>
       <nav v-if="project" class="project-tabs" aria-label="当前项目">
-        <RouterLink v-for="tab in primaryTabs" :key="tab.key" :to="`/projects/${project.id}/${tab.key}`" :class="{selected:activeTab(tab.key)}" :aria-current="activeTab(tab.key) ? (route.meta.nodeParam ? 'location' : 'page') : undefined">{{tab.label}}</RouterLink>
+        <RouterLink v-for="tab in primaryTabs" :key="tab.key" :to="`/projects/${project.id}/${tab.key}`" :class="{selected:activeTab(tab.key)}" :aria-current="activeTab(tab.key) ? (route.meta.nodeParam || route.params.moduleId ? 'location' : 'page') : undefined">{{tab.label}}</RouterLink>
         <RouterLink class="project-settings" :to="`/projects/${project.id}/settings`" :class="{selected:activeTab('settings')}" :aria-current="activeTab('settings')?'page':undefined">
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.4"/><circle cx="15" cy="17" r="2.4"/></svg>
           {{ isPm ? '成员与设置' : '项目信息' }}

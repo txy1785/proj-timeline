@@ -528,15 +528,15 @@ for(const [role,id,archived] of [['VIEWER',6,false],['USER',2,true]]) {
   })
 }
 
-test('项目导航直接进入每周进展与设置，模块入口和分组操作在一起',async({page})=>{
+test('项目导航直接进入每周进展与设置，任务页直接查看分组',async({page})=>{
   await prepare(page,'USER',2)
   await page.goto('/projects/1/work-items')
   const tabs=page.getByRole('navigation',{name:'当前项目'})
   await expect(tabs.getByRole('link')).toHaveText(['任务','时间线','资料','每周进展','成员与设置'])
   await expect(button(tabs,'更多')).toHaveCount(0)
-  await button(page,'按模块分组').click()
-  await page.getByRole('link',{name:'管理分组',exact:true}).click()
-  await expect(page.getByRole('heading',{name:'任务分组',exact:true})).toBeVisible()
+  await button(page,'任务分组').click()
+  await expect(page.getByRole('link',{name:'订单与支付',exact:true})).toHaveAttribute('href','/projects/1/modules/2')
+  await expect(button(page,'新建分组')).toBeVisible()
   await fit(page,320)
   await tabs.getByRole('link',{name:'成员与设置'}).click()
   await expect(page.getByRole('tab',{name:'项目成员'})).toBeVisible()
@@ -722,8 +722,8 @@ test('不同模块同名任务显示归属，窄屏改期后日期仍在可视�
   await page.setViewportSize({width:390,height:844})
   await page.goto('/projects/1/timeline?view=chart')
   await expect(page.locator('.task-name')).toHaveText([task.name,task.name,task.name])
-  await expect(page.locator('.task-info')).toContainText(['订单与支付','会员中心','项目任务'])
-  await expect(page.locator('.task-info .origin')).toContainText(['模块 订单与支付','模块 会员中心'])
+  await expect(page.locator('.task-info')).toContainText(['订单与支付','会员中心','未分组'])
+  await expect(page.locator('.task-info .origin')).toContainText(['分组 订单与支付','分组 会员中心'])
   await expect(page.getByRole('link',{name:'订单接口开发 · 会员中心',exact:true})).toHaveAttribute('href','/nodes/311')
   await expect(page.getByRole('link',{name:'会员中心',exact:true})).toHaveAttribute('href','/projects/1/modules/3')
   await expect(page.getByRole('link',{name:'订单与支付',exact:true})).toHaveAttribute('href','/projects/1/modules/2')

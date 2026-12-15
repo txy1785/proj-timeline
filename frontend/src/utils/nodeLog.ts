@@ -9,7 +9,7 @@ type Change = { label: string; before?: string; value: string }
 // 只展示业务字段。旧日志可能是 JSON 字符串，改期日志的后值可能用写库参数名。
 const fields: Record<string, string> = {
   name: '名称', type: '类型', kind: '类型', status: '状态', description: '说明',
-  ownerId: '负责人', moduleId: '模块',
+  ownerId: '负责人', moduleId: '分组',
   planStart: '计划开始', planEnd: '截止日', actualStart: '实际开始', actualEnd: '实际交付',
   blocked: '受阻', historical: '历史补录', reason: '原因', remark: '备注', sortOrder: '排序',
   requirements: '交付要求', requirementBaseline: '交付要求', requirementSnapshot: '交付要求',
@@ -49,14 +49,14 @@ export function nodeActivity(log: NodeLog, members: User[], modules: ModuleItem[
   const detail = log.detail || log.summary || log.description || '任务信息已更新'
   const taskStatus = /bug|缺陷/i.test(detail) || (after.kind ?? before.kind) === 'BUG' ? BUG_STATUS_LABELS : TASK_STATUS_LABELS
   const statuses = log.action?.startsWith('TASK_') ? taskStatus : log.action?.startsWith('DELIVERABLE_') ? deliveryLabels : NODE_STATUS_LABELS
-  const action = detail.replaceAll('项目级工作项', '项目任务').replaceAll('工作项', '任务')
+  const action = detail.replaceAll('项目级工作项', '未分组任务').replaceAll('工作项', '任务')
     .replace(/\b[A-Z_]+\b/g, word => labelFor(statuses, word) || word)
   const sameName = typeof after.name === 'string' && after.name && after.name === before.name
   const title = sameName && (log.action === 'DELIVERABLE_UPDATE' || log.action === 'TASK_UPDATE')
     ? action + '「' + after.name + '」' : action
 
   function format(key: string, value: unknown): string {
-    if (value === null && key === 'moduleId') return '项目任务'
+    if (value === null && key === 'moduleId') return '未分组'
     if (value === null && (key === 'ownerId' || key === 'assigneeId')) return '未分配'
     if (value == null || value === '') return ''
     if (key === 'type') return labelFor(WORK_ITEM_TYPE_LABELS, value)
@@ -65,7 +65,7 @@ export function nodeActivity(log: NodeLog, members: User[], modules: ModuleItem[
     if (key === 'blocked' || key === 'historical') return value === true || value === 1 || value === '1' || value === 'true' ? '是' : '否'
     if (key.endsWith('Id') && !/^[1-9]\d*$/.test(String(value))) return ''
     if (key === 'ownerId' || key === 'assigneeId') return members.find(m => m.id === Number(value))?.name || '成员 #' + Number(value)
-    if (key === 'moduleId') return modules.find(m => m.id === Number(value))?.name || '模块 #' + Number(value)
+    if (key === 'moduleId') return modules.find(m => m.id === Number(value))?.name || '分组 #' + Number(value)
     if (key === 'attachmentId' || key === 'relatedNodeId') return '#' + Number(value)
     if (key === 'attachmentIds' && Array.isArray(value)) return value.filter(Number.isInteger).map(id => '#' + id).join('、')
     if (['requirements', 'requirementBaseline', 'deliverables', 'requirementSnapshot'].includes(key)) {

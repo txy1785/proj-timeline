@@ -42,8 +42,8 @@ const requestComparison = computed(() => {
   const module = project.value?.modules.find(value => value.id === item?.moduleId)
   if (!item) return []
   return [
-    { label: '模块名称', current: module?.name || '当前模块不可用', requested: item.name },
-    { label: '模块描述', current: module?.description || '未填写', requested: item.description || '未填写' },
+    { label: '分组名称', current: module?.name || '当前分组不可用', requested: item.name },
+    { label: '分组描述', current: module?.description || '未填写', requested: item.description || '未填写' },
     { label: '负责人', current: module?.ownerName || '未记录', requested: item.ownerName || '未记录' }
   ]
 })
@@ -128,7 +128,7 @@ async function saveProject() {
 async function addMember(userId: number) { if (canWrite.value) await perform(() => api('POST', `/projects/${id}/members`, { userId }), '成员已加入项目') }
 async function removeMember(user: User) {
   if (!canWrite.value) return
-  try { await ElMessageBox.confirm(`确认移出 ${user.name}？仍承担模块、工作项或任务责任的成员不能移出。`, '移出项目成员', { type: 'warning' }) } catch { return }
+  try { await ElMessageBox.confirm(`确认移出 ${user.name}？请先交接此人负责的分组和任务。`, '移出项目成员', { type: 'warning' }) } catch { return }
   await perform(() => api('DELETE', `/projects/${id}/members/${user.id}`), '成员已移出')
 }
 async function transfer(user: User) {
@@ -152,14 +152,14 @@ async function decide(approved: boolean) {
   if (!item || !canWrite.value || item.status !== 'PENDING' || busy.value) return
   let remark = ''
   if (approved) {
-    try { await ElMessageBox.confirm('通过后将立即更新该模块的名称、描述和负责人。请确认当前内容与申请内容的差异。', '通过并生效', { confirmButtonText: '通过并生效', cancelButtonText: '继续检查' }) } catch { return }
+    try { await ElMessageBox.confirm('通过后将立即更新该分组的名称、描述和负责人。请确认当前内容与申请内容的差异。', '通过并生效', { confirmButtonText: '通过并生效', cancelButtonText: '继续检查' }) } catch { return }
   } else {
     try { const result = await ElMessageBox.prompt('驳回原因会展示给申请人。', '驳回申请', { inputType: 'textarea', inputPlaceholder: '请填写驳回原因', inputValidator: value => !!value?.trim() || '驳回必须填写原因' }); remark = result.value.trim() } catch { return }
   }
   await perform(async () => {
     const updated = await api<ChangeRequest>('PUT', `/change-requests/${item.id}/decision`, { approved, remark: remark || undefined })
     requests.value = requests.value.map(row => row.id === updated.id ? updated : row)
-  }, approved ? '已通过并更新模块' : '申请已驳回')
+  }, approved ? '已通过并更新分组' : '申请已驳回')
 }
 async function withdraw(row: ChangeRequest) {
   if (!active.value || auth.isViewer || row.requestedBy !== auth.user?.id || row.status !== 'PENDING') return
@@ -171,7 +171,7 @@ async function withdraw(row: ChangeRequest) {
 <template>
   <div v-loading="loading">
     <header class="page-head"><div><h1>{{ isPm ? '成员与设置' : '项目信息' }}</h1></div>
-      <RouterLink class="group-settings" :to="`/projects/${id}/modules`">{{canWrite ? '管理任务分组' : '查看任务分组'}} →</RouterLink>
+      <RouterLink v-if="project?.modules.length" class="group-settings" :to="`/projects/${id}/work-items?group=module`">任务分组 →</RouterLink>
     </header>
     <el-alert v-if="error" :title="error" type="error" :closable="false"><el-button link type="primary" @click="reload">重新加载项目</el-button></el-alert>
     <template v-if="project">
@@ -189,10 +189,10 @@ async function withdraw(row: ChangeRequest) {
           <StageTargetsPanel :project="project" :can-manage="canWrite" @saved="reload" />
         </el-tab-pane>
         <el-tab-pane label="分组变更申请" name="requests">
-          <section v-loading="auxLoading" class="surface"><div class="section-heading"><div><h2>{{ isPm ? '模块变更申请' : '我的模块变更申请' }}</h2></div><el-select v-model="requestScope" aria-label="申请状态" style="width:160px"><el-option label="全部申请" value="ALL" /><el-option v-for="(label, value) in STATUS_LABELS" :key="value" :label="label" :value="value" /></el-select></div><el-alert v-if="auxiliaryError" :title="auxiliaryError" type="error" :closable="false"><el-button link type="primary" @click="loadAuxiliary">重新加载申请</el-button></el-alert><el-alert v-else-if="missingRequest" title="这条申请已不可用或不在当前账号可查看范围内。" type="info" :closable="false" /><el-table :data="visibleRequests" empty-text="当前范围内没有模块申请" @row-click="openRequest"><el-table-column prop="moduleName" label="模块" min-width="160"><template #default="scope"><el-button link type="primary" @click.stop="openRequest(scope.row)">{{ scope.row.moduleName }}</el-button></template></el-table-column><el-table-column prop="requesterName" label="申请人" width="110" /><el-table-column label="状态" width="100"><template #default="scope"><el-tag size="small" :type="STATUS_TYPES[scope.row.status as ChangeRequestStatus]">{{ STATUS_LABELS[scope.row.status as ChangeRequestStatus] }}</el-tag></template></el-table-column><el-table-column prop="reason" label="申请说明" min-width="190" show-overflow-tooltip /><el-table-column label="提交时间" width="170"><template #default="scope">{{ formatDateTime(scope.row.createdAt) }}</template></el-table-column><el-table-column label="操作" width="110"><template #default="scope"><el-button link type="primary" @click.stop="openRequest(scope.row)">{{ scope.row.status === 'PENDING' && canWrite ? '查看并审批' : '查看详情' }}</el-button></template></el-table-column></el-table></section>
+          <section v-loading="auxLoading" class="surface"><div class="section-heading"><div><h2>{{ isPm ? '分组变更申请' : '我的分组变更申请' }}</h2></div><el-select v-model="requestScope" aria-label="申请状态" style="width:160px"><el-option label="全部申请" value="ALL" /><el-option v-for="(label, value) in STATUS_LABELS" :key="value" :label="label" :value="value" /></el-select></div><el-alert v-if="auxiliaryError" :title="auxiliaryError" type="error" :closable="false"><el-button link type="primary" @click="loadAuxiliary">重新加载申请</el-button></el-alert><el-alert v-else-if="missingRequest" title="这条申请已不可用或不在当前账号可查看范围内。" type="info" :closable="false" /><el-table :data="visibleRequests" empty-text="当前范围内没有分组申请" @row-click="openRequest"><el-table-column prop="moduleName" label="分组" min-width="160"><template #default="scope"><el-button link type="primary" @click.stop="openRequest(scope.row)">{{ scope.row.moduleName }}</el-button></template></el-table-column><el-table-column prop="requesterName" label="申请人" width="110" /><el-table-column label="状态" width="100"><template #default="scope"><el-tag size="small" :type="STATUS_TYPES[scope.row.status as ChangeRequestStatus]">{{ STATUS_LABELS[scope.row.status as ChangeRequestStatus] }}</el-tag></template></el-table-column><el-table-column prop="reason" label="申请说明" min-width="190" show-overflow-tooltip /><el-table-column label="提交时间" width="170"><template #default="scope">{{ formatDateTime(scope.row.createdAt) }}</template></el-table-column><el-table-column label="操作" width="110"><template #default="scope"><el-button link type="primary" @click.stop="openRequest(scope.row)">{{ scope.row.status === 'PENDING' && canWrite ? '查看并审批' : '查看详情' }}</el-button></template></el-table-column></el-table></section>
         </el-tab-pane>
       </el-tabs>
-      <el-drawer v-model="requestDrawer" title="模块变更申请" size="min(680px, 100vw)"><template v-if="selectedRequest"><div class="request-meta"><strong>{{ selectedRequest.moduleName }}</strong><el-tag :type="STATUS_TYPES[selectedRequest.status]">{{ STATUS_LABELS[selectedRequest.status] }}</el-tag><p>申请人 {{ selectedRequest.requesterName }} · {{ formatDateTime(selectedRequest.createdAt) }}</p></div><h3>当前模块与申请内容</h3><p class="muted">当前内容来自现有模块；申请通过前不会生效。</p><el-table :data="requestComparison"><el-table-column prop="label" label="字段" width="105" /><el-table-column prop="current" label="当前内容" min-width="160" /><el-table-column label="申请内容" min-width="160"><template #default="scope"><span :class="{ 'changed-value': scope.row.current !== scope.row.requested }">{{ scope.row.requested }}</span><small v-if="scope.row.current === scope.row.requested" class="muted">（未变）</small></template></el-table-column></el-table><h3>申请说明</h3><p class="request-text">{{ selectedRequest.reason || '未填写' }}</p><template v-if="selectedRequest.status !== 'PENDING'"><h3>处理结果</h3><p>{{ STATUS_LABELS[selectedRequest.status] }}<template v-if="selectedRequest.deciderName"> · {{ selectedRequest.deciderName }}</template> <template v-if="selectedRequest.decidedAt">· {{ formatDateTime(selectedRequest.decidedAt) }}</template></p><p v-if="selectedRequest.decisionRemark" class="request-text">{{ selectedRequest.decisionRemark }}</p></template><el-alert v-if="!active" title="项目已归档，申请与审批只读。" type="info" :closable="false" /><div v-else-if="selectedRequest.status === 'PENDING'" class="drawer-actions"><template v-if="canWrite"><el-button type="primary" :loading="busy" @click="decide(true)">通过并生效</el-button><el-button :disabled="busy" @click="decide(false)">驳回</el-button></template><el-button v-if="!auth.isViewer && selectedRequest.requestedBy === auth.user?.id" :disabled="busy" @click="withdraw(selectedRequest)">撤回申请</el-button></div></template><div v-else class="empty">申请已不可用，请重新加载。</div></el-drawer>
+      <el-drawer v-model="requestDrawer" title="分组变更申请" size="min(680px, 100vw)"><template v-if="selectedRequest"><div class="request-meta"><strong>{{ selectedRequest.moduleName }}</strong><el-tag :type="STATUS_TYPES[selectedRequest.status]">{{ STATUS_LABELS[selectedRequest.status] }}</el-tag><p>申请人 {{ selectedRequest.requesterName }} · {{ formatDateTime(selectedRequest.createdAt) }}</p></div><h3>当前分组与申请内容</h3><p class="muted">申请获批后，分组信息才会更新。</p><el-table :data="requestComparison"><el-table-column prop="label" label="字段" width="105" /><el-table-column prop="current" label="当前内容" min-width="160" /><el-table-column label="申请内容" min-width="160"><template #default="scope"><span :class="{ 'changed-value': scope.row.current !== scope.row.requested }">{{ scope.row.requested }}</span><small v-if="scope.row.current === scope.row.requested" class="muted">（未变）</small></template></el-table-column></el-table><h3>申请说明</h3><p class="request-text">{{ selectedRequest.reason || '未填写' }}</p><template v-if="selectedRequest.status !== 'PENDING'"><h3>处理结果</h3><p>{{ STATUS_LABELS[selectedRequest.status] }}<template v-if="selectedRequest.deciderName"> · {{ selectedRequest.deciderName }}</template> <template v-if="selectedRequest.decidedAt">· {{ formatDateTime(selectedRequest.decidedAt) }}</template></p><p v-if="selectedRequest.decisionRemark" class="request-text">{{ selectedRequest.decisionRemark }}</p></template><el-alert v-if="!active" title="项目已归档，申请与审批只读。" type="info" :closable="false" /><div v-else-if="selectedRequest.status === 'PENDING'" class="drawer-actions"><template v-if="canWrite"><el-button type="primary" :loading="busy" @click="decide(true)">通过并生效</el-button><el-button :disabled="busy" @click="decide(false)">驳回</el-button></template><el-button v-if="!auth.isViewer && selectedRequest.requestedBy === auth.user?.id" :disabled="busy" @click="withdraw(selectedRequest)">撤回申请</el-button></div></template><div v-else class="empty">申请已不可用，请重新加载。</div></el-drawer>
     </template>
   </div>
 </template>

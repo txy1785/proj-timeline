@@ -7,9 +7,9 @@ import type { Attachment, NodeItem, NodeStatus, NoteRecord, Task, TaskStatus } f
 import { useAuthStore } from '../stores/auth'
 import { useProjectStore } from '../stores/project'
 import { useAppStore } from '../stores/app'
-import { canManageNode, canChangeTaskStatus, isNodeClosed, isProjectManager } from '../utils/permissions'
+import { canManageNode, canChangeTaskStatus, isNodeClosed, isProjectManager, taskGroupTargets } from '../utils/permissions'
 import { TASK_NEXT_ACTION, TASK_STATUSES, TASK_STATUS_LABELS, TASK_STATUS_TYPES } from '../utils/task'
-import { hasWorkItemRisk, NODE_STATUS_LABELS, NODE_STATUS_TYPES, WORK_ITEM_TYPE_LABELS } from '../utils/workItem'
+import { hasWorkItemRisk, NODE_STATUS_LABELS, NODE_STATUS_TYPES, taskGroupLabels, WORK_ITEM_TYPE_LABELS } from '../utils/workItem'
 import { BUG_NEXT_ACTION, BUG_STATUS_LABELS } from '../utils/bug'
 import { formatDateTime } from '../utils/format'
 import { nodeActivity } from '../utils/nodeLog'
@@ -74,7 +74,8 @@ const activeProject = computed(() => !archived.value && node.value?.projectStatu
 const pm = computed(() => !loading.value && !error.value && isProjectManager(auth.user, members.value))
 const canReopen = computed(() => pm.value && activeProject.value && node.value?.status === 'DONE')
 const canCorrectDates = computed(() => pm.value && activeProject.value && ['IN_PROGRESS', 'DONE'].includes(node.value?.status || ''))
-const canMove = computed(() => manager.value && activeProject.value && node.value?.status !== 'CANCELLED')
+const canMove = computed(() => manager.value && node.value && node.value.status !== 'CANCELLED'
+  && taskGroupTargets(auth.user, members.value, node.value.projectId, modules.value, [node.value]).length > 0)
 const canEditDoneInfo = computed(() => manager.value && !archived.value && node.value?.status === 'DONE')
 const nodeActionsBusy = computed(() => planning.value || savingRisk.value || busyNode.value || !!busyTaskId.value || notesBusy.value)
 const canStart = computed(() => node.value?.status === 'NOT_STARTED' && !blocked.value
@@ -82,6 +83,7 @@ const canStart = computed(() => node.value?.status === 'NOT_STARTED' && !blocked
 const canUndoDone = computed(() => canReopen.value && undoNodeId.value === node.value?.id)
 const businessDate = computed(() => app.businessDate)
 const modules = computed(() => project.value?.modules || [])
+const groupLabels = computed(() => taskGroupLabels(modules.value))
 /** 记录可写不随重新加载闪断，避免编辑器在上传中被卸载；只在出错或失去权限时收起。 */
 const canWriteNotes = computed(() => !error.value && !archived.value && canManageNode(auth.user, members.value, node.value))
 const notesBusy = computed(() => !!records.value && (records.value.saving || records.value.deleting > 0 || records.value.uploading > 0))
@@ -352,7 +354,7 @@ async function unblock() {
                 <el-dropdown-item v-if="canMutateNode && blocked" command="block">修改受阻原因</el-dropdown-item>
                 <el-dropdown-item v-if="canMutateNode && delayed && node.overdueReason" command="overdue">修改逾期说明</el-dropdown-item>
                 <el-dropdown-item v-if="canCorrectDates" command="dates">纠正实际日期</el-dropdown-item>
-                <el-dropdown-item v-if="canMove" command="move">移动任务</el-dropdown-item>
+                <el-dropdown-item v-if="canMove" command="move">移动到分组</el-dropdown-item>
                 <el-dropdown-item v-if="canMutateNode" command="cancel" divided><span class="danger">取消任务</span></el-dropdown-item>
               </el-dropdown-menu>
             </template>
@@ -369,7 +371,7 @@ async function unblock() {
           </div>
           <dl class="plan-fields">
             <div v-if="node.moduleId" class="module-field">
-              <dt>模块</dt><dd><RouterLink :to="'/projects/'+node.projectId+'/modules/'+node.moduleId">{{ node.moduleName }}</RouterLink></dd>
+              <dt>分组</dt><dd><RouterLink :to="'/projects/'+node.projectId+'/modules/'+node.moduleId">{{ groupLabels.get(node.moduleId) || node.moduleName }}</RouterLink></dd>
             </div>
             <div v-if="node.type !== 'FEATURE'"><dt>类型</dt><dd>{{ WORK_ITEM_TYPE_LABELS[node.type] }}</dd></div>
             <div><dt>负责人</dt><dd>
