@@ -37,7 +37,11 @@ export async function crossProjectFixture(page, role='ADMIN', userId=6) {
     { ...empty, id:9, name:'钱工' }
   ]
   state.people = people
+  state.open = [doing, next]
+  state.done = done
+  state.summaryReads = 0
   await page.route('**/api/workload**', async route => {
+    state.summaryReads++
     const snapshot = state.people.map(p=>({...p}))
     if (state.delaySummary) {
       const pending = state.delaySummary
@@ -55,14 +59,16 @@ export async function crossProjectFixture(page, role='ADMIN', userId=6) {
       state.failDelivery = false
       return route.fulfill({status:503, json:{code:503, msg:'交付记录加载失败'}})
     }
-    let list = []
-    if (ownerId==='4') {
-      if (scope==='DONE' && !status) list = done
-      if (scope==='OPEN' && (status==='IN_PROGRESS' || params.overdue)) list = [doing]
-      if (scope==='OPEN' && status==='NOT_STARTED') list = [next]
-    }
-    if (ownerId==='6' && status==='NOT_STARTED') list = [{...next, id:407, name:'核对订单日期', ownerId:6, planStart:null, planEnd:null}]
-    return reply(route,{ businessDate:'2026-10-27', total:list.length, page:Number(requested), size:Number(size),
+    let open = ownerId==='4' ? state.open : []
+    if (ownerId==='6') open = [{...next, id:407, name:'核对订单日期', ownerId:6, planStart:null, planEnd:null}]
+    const doneRows = ownerId==='4' && params.overdue!=='true' ? state.done : []
+    // #74 先应用 overdue 并统计，再应用 scope、status 与分页。
+    if (params.overdue==='true') open = open.filter(node => node.flags?.overdue)
+    const counts = {open:open.length, done:doneRows.length, doing:open.filter(n=>n.status==='IN_PROGRESS').length,
+      overdue:open.filter(n=>n.flags?.overdue).length}
+    let list = scope==='DONE' ? doneRows : open
+    if (status) list = list.filter(node => node.status === status)
+    return reply(route,{ businessDate:'2026-10-27', counts, total:list.length, page:Number(requested), size:Number(size),
       list:list.slice((Number(requested)-1)*Number(size), Number(requested)*Number(size)) })
   })
   await page.route('**/api/workspace/bugs**', route => {
