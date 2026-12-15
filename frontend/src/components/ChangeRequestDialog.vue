@@ -10,7 +10,7 @@ const emit = defineEmits<{ (e: 'update:modelValue', v: boolean): void; (e: 'save
 const form = reactive({ name: '', description: '', ownerId: 0, reason: '' })
 const saving = ref(false)
 
-// 每次打开都用模块当前值预填，避免残留上一次的申请内容
+// 每次打开都用分组当前值预填，避免残留上一次的申请内容
 watch(() => props.modelValue, (open) => {
   if (!open) return
   Object.assign(form, { name: props.module.name, description: props.module.description || '', ownerId: props.module.ownerId, reason: '' })
@@ -18,8 +18,8 @@ watch(() => props.modelValue, (open) => {
 
 async function submit() {
   if (saving.value) return
-  if (!form.name.trim()) { ElMessage.warning('请填写模块名称'); return }
-  if (!form.ownerId) { ElMessage.warning('请选择模块负责人'); return }
+  if (!form.name.trim()) { ElMessage.warning('请填写分组名称'); return }
+  if (!form.ownerId) { ElMessage.warning('请选择分组负责人'); return }
   saving.value = true
   try {
     const value = await api<ChangeRequest>('POST', `/modules/${props.module.id}/change-requests`, {
@@ -32,16 +32,16 @@ async function submit() {
 }
 </script>
 <template>
-  <el-dialog :model-value="modelValue" title="申请变更模块" width="560" @update:model-value="emit('update:modelValue', $event)">
-    <el-alert :title="`你没有「${module.name}」的直接编辑权限，提交后由项目经理审批，通过后自动生效。`" type="info" :closable="false" style="margin-bottom:14px" />
+  <el-dialog :model-value="modelValue" title="申请修改分组" width="min(500px, calc(100vw - 28px))" @update:model-value="emit('update:modelValue', $event)">
+    <el-alert :title="`项目经理批准后，修改将应用到「${module.name}」。`" type="info" :closable="false" style="margin-bottom:14px" />
     <el-form label-position="top">
-      <el-form-item label="模块名称" required>
+      <el-form-item label="分组名称" required>
         <el-input v-model="form.name" maxlength="100" />
       </el-form-item>
-      <el-form-item label="模块描述">
+      <el-form-item label="分组描述">
         <el-input v-model="form.description" type="textarea" :rows="2" />
       </el-form-item>
-      <el-form-item label="模块负责人" required>
+      <el-form-item label="分组负责人" required>
         <el-select v-model="form.ownerId" style="width:100%">
           <el-option v-for="user in selectableMembers(members)" :key="user.id" :label="user.name" :value="user.id" />
         </el-select>

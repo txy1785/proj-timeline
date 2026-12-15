@@ -6,7 +6,7 @@ import { api } from '../api/client'
 import type { Attachment } from '../api/types'
 import { useProjectContext } from '../composables/useProjectContext'
 import { useAttachmentPreview } from '../composables/useAttachmentPreview'
-import { downloadAttachment, formatBytes, previewKind } from '../utils/attachment'
+import { attachmentCategoryLabel, downloadAttachment, formatBytes, previewKind } from '../utils/attachment'
 import { formatDateTime } from '../utils/format'
 import AttachmentPanel from '../components/AttachmentPanel.vue'
 import AttachmentPreview from '../components/AttachmentPreview.vue'
@@ -23,7 +23,7 @@ const filesError = ref('')
 const panel = ref<InstanceType<typeof AttachmentPanel>>()
 const canManage = computed(() => isPm.value && project.value?.status === 'ACTIVE')
 const { previewOpen, previewItem, openPreview } = useAttachmentPreview()
-const sources = { PROJECT:'项目共享', MODULE:'模块', NODE:'任务', TASK:'Bug 与历史任务' }
+const sources = { PROJECT:'项目共享', MODULE:'任务分组', NODE:'任务', TASK:'Bug 与历史任务' }
 const available = computed(() => Object.entries(sources).filter(([key]) => files.value.some(file => file.ownerType === key)))
 const categories = computed(() => new Map(files.value.map(file => [file.category, file.categoryName || file.category])))
 const visibleFiles = computed(() => {
@@ -46,7 +46,8 @@ async function loadFiles() {
   try {
     const rows = await api<Attachment[]>('GET', `/projects/${projectId}/attachments`)
     if (current !== request) return
-    files.value = rows
+    files.value = rows.map(file => file.ownerType === 'MODULE'
+      ? { ...file, categoryName: attachmentCategoryLabel(file.category, file.categoryName) } : file)
     if (!available.value.some(([key]) => key === source.value)) source.value = 'ALL'
     if (!categories.value.has(category.value)) category.value = 'ALL'
   } catch (e) {

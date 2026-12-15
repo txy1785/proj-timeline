@@ -148,7 +148,7 @@ test('同名改派和移动以编号区分，交付要求只改状态时仍能�
     {id: 3, action: 'RESCHEDULE', detail: '更新工作项',
       beforeValue: {ownerId: 4, ownerName: '小王'}, afterValue: {owner: 6, ownerName: '小王'}},
     {id: 2, action: 'RESCHEDULE', detail: '移动工作项',
-      beforeValue: {moduleId: null}, afterValue: {moduleId: 3, moduleName: '项目任务'}},
+      beforeValue: {moduleId: null}, afterValue: {moduleId: 3, moduleName: '未分组'}},
     {id: 1, action: 'DELIVERABLE_UPDATE', detail: '更新交付物',
       beforeValue: {name: '测试报告', status: 'WANTED'}, afterValue: {name: '测试报告', status: 'PROVIDED'}}
   ]
@@ -157,7 +157,7 @@ test('同名改派和移动以编号区分，交付要求只改状态时仍能�
   await page.getByRole('heading', { name: task.name, exact: true }).waitFor()
   const entries = page.locator('.node-log')
   await expect(entries.nth(0).locator('dd')).toHaveText(/小王 #4.*小王 #6/)
-  await expect(entries.nth(1).locator('dd')).toHaveText(/项目任务.*项目任务 #3/)
+  await expect(entries.nth(1).locator('dd')).toHaveText(/未分组.*未分组 #3/)
   await expect(entries.nth(2).locator('strong')).toHaveText('更新交付物「测试报告」')
   await expect(entries.nth(2).locator('dd')).toHaveText(/待提供.*已提供/)
 })

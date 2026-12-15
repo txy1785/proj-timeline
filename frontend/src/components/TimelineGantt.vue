@@ -201,9 +201,9 @@ function canPlan(node:TimelineTask) {
               <span v-if="hasWorkItemRisk(row.node,'blocked')" class="purple">受阻</span>
               <span v-if="stacked || !scale" class="owner">负责人 {{row.node.ownerName || '未分配'}}</span>
               <span v-if="row.node.planNode && row.node.moduleId" class="origin">
-                模块 <RouterLink :to="'/projects/'+projectId+'/modules/'+row.node.moduleId">{{row.node.moduleName}}</RouterLink>
+                分组 <RouterLink :to="'/projects/'+projectId+'/modules/'+row.node.moduleId">{{row.node.moduleName}}</RouterLink>
               </span>
-              <span v-else-if="row.node.planNode">项目任务</span>
+              <span v-else-if="row.node.planNode">未分组</span>
               <span v-if="row.node.deliverableTotal">资料 {{row.node.deliverableProvided || 0}}/{{row.node.deliverableTotal}}</span>
             </div>
           </div>

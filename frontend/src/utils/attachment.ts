@@ -4,6 +4,14 @@ import type { Attachment } from '../api/types'
 /** 单个附件上限，与后端 `app.storage.max-file-bytes`（默认 50MB）和 Nginx `client_max_body_size` 同口径。 */
 export const MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024
 
+/** 分组文件沿用原有分类编码和存储路径，仅显示更短的分类名称。 */
+export function attachmentCategoryLabel(code: string, name?: string) {
+  if (code === 'MODULE_DESIGN') return '设计文档'
+  if (code === 'MODULE_API') return '接口说明'
+  if (code === 'MODULE_OTHER') return '其他分组文件'
+  return name || code
+}
+
 /** 文件大小展示：B / KB / MB，保留一位小数。 */
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`

@@ -3,7 +3,8 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { UploadFile } from 'element-plus'
 import { api, upload } from '../api/client'
-import { downloadAttachment, formatBytes, MAX_ATTACHMENT_BYTES, previewKind } from '../utils/attachment'
+import { attachmentCategoryLabel, downloadAttachment, formatBytes, MAX_ATTACHMENT_BYTES, previewKind } from '../utils/attachment'
+import { formatDateTime } from '../utils/format'
 import type { Attachment, AttachmentCategory, AttachmentOwnerType } from '../api/types'
 import { useAuthStore } from '../stores/auth'
 import AttachmentPreview from './AttachmentPreview.vue'
@@ -43,6 +44,7 @@ const navCategories = computed(() => ownCategories.value.filter(item =>
 const navGroups = computed(() => Array.from(new Set(navCategories.value.map(item => item.group))))
 const navGroupCategories = (group: string) => navCategories.value.filter(item => item.group === group)
 const visibleFiles = computed(() => activeCode.value ? files.value.filter(item => item.category === activeCode.value) : files.value)
+const compact = computed(() => props.embedded && !props.showCategoryNav)
 const canUpload = computed(() => props.canManage && !props.archived)
 const activeName = computed(() => ownCategories.value.find(item => item.code === activeCode.value)?.name || '全部文件')
 const canDeleteRow = (row: Attachment) => row.ownerType === props.ownerType && row.ownerId === props.ownerId
@@ -62,7 +64,10 @@ async function load() {
 
 async function fetchCategories() {
   try {
-    categories.value = await api<AttachmentCategory[]>('GET', '/attachments/categories')
+    const entries = await api<AttachmentCategory[]>('GET', '/attachments/categories')
+    categories.value = entries.map(item => item.ownerType === 'MODULE'
+      ? { ...item, name: attachmentCategoryLabel(item.code, item.name), group: item.group === '模块开发' ? '开发资料' : item.group }
+      : item)
   } catch (error) {
     categoriesTask = null
     ElMessage.error((error as Error).message)
@@ -160,18 +165,32 @@ defineExpose({ openUpload, reload: load, remove, canDeleteRow })
 </script>
 
 <template>
-  <div v-if="!actionsOnly" v-loading="loading" class="attachment-panel">
+  <div v-if="!actionsOnly" v-loading="loading" class="attachment-panel" :class="{ compact }">
     <div class="attachment-head">
       <div>
-        <h2>{{ title }}</h2>
+        <h2>{{ title }} <small v-if="compact">{{ files.length }}</small></h2>
         <p v-if="hint" class="muted">{{ hint }}</p>
       </div>
       <el-button v-if="canUpload" :type="embedded ? 'default' : 'primary'" @click="openUpload">上传文件</el-button>
     </div>
 
-    <el-alert v-if="archived" title="项目已归档，文件只能查看和下载" type="warning" :closable="false" style="margin-bottom:14px" />
+    <el-alert v-if="archived && !compact" title="项目已归档，文件只能查看和下载" type="warning" :closable="false" style="margin-bottom:14px" />
 
-    <div class="attachment-body">
+    <div v-if="compact" class="compact-files">
+      <article v-for="file in files" :key="file.id">
+        <div>
+          <button class="file-title" @click="openRow(file)">{{ file.title }}</button>
+          <small>{{ file.title !== file.originalName ? file.originalName+' · ' : '' }}{{ attachmentCategoryLabel(file.category, file.categoryName) }} · v{{ file.version }}
+            · {{ size(file.sizeBytes) }} · {{ file.uploaderName }} · {{ formatDateTime(file.createdAt) }}</small>
+        </div>
+        <div class="file-actions">
+          <el-button v-if="previewKind(file.originalName) !== 'none'" link type="primary" @click="openPreview(file)">预览</el-button>
+          <el-button link type="primary" @click="save(file)">下载</el-button>
+          <el-button v-if="canDeleteRow(file)" link type="danger" @click="remove(file)">删除</el-button>
+        </div>
+      </article>
+    </div>
+    <div v-else class="attachment-body">
       <aside v-if="showCategoryNav" class="attachment-nav">
         <button class="doc-all" :class="{ active: !activeCode }" @click="activeCode = ''">全部文件（{{ files.length }}）</button>
         <div v-for="group in navGroups" :key="group" class="doc-group">
@@ -258,4 +277,13 @@ defineExpose({ openUpload, reload: load, remove, canDeleteRow })
 .doc-toggle { margin-top: 10px; color: var(--blue); }
 .title-link { white-space: normal; text-align: left; }
 .upload-hint { font-size: 14px; color: var(--navy); }
+.compact{border-top:1px solid var(--line);padding:14px 0}
+.compact .attachment-head,.compact-files article{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.compact h2{font-size:17px;margin:0}
+.compact small{font-size:13px;font-weight:400;color:var(--muted)}
+.compact-files article{padding:10px 0}
+.compact-files article+article{border-top:1px solid var(--line)}
+.compact-files small{display:block;line-height:1.6;overflow-wrap:anywhere}
+.file-title{border:0;background:none;color:var(--blue);font:inherit;cursor:pointer;padding:0;text-align:left;overflow-wrap:anywhere;min-height:32px}
+@media(max-width:650px){.compact .el-button,.file-title{min-height:44px}}
 </style>

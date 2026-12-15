@@ -6,6 +6,7 @@ import { api, ApiError } from '../api/client'
 import { useAuthStore } from '../stores/auth'
 import { hasAssignableOwner } from '../utils/member'
 import { canManageNode, isNodeClosed } from '../utils/permissions'
+import { errorText, isDefiniteFailure } from '../composables/useTaskEntryGuard'
 import { useProgressDraft, progressDraftKey } from '../composables/useWorkItemDraft'
 
 const props = defineProps<{ node: NodeItem; members?: User[]; disabled?: boolean }>()
@@ -67,7 +68,7 @@ async function act(action: Action) {
     emit('changed')
   } catch (e) {
     if (key !== draftKey.value) return
-    ElMessage.error(e instanceof ApiError && e.status ? e.message : '结果未确认，请刷新核对后再操作')
+    ElMessage.error(isDefiniteFailure(e) ? errorText(e) : '结果未确认，请刷新核对后再操作')
     if (action !== 'note' || (e instanceof ApiError && e.status === 409)) emit('changed')
   } finally { busy.value = false }
 }

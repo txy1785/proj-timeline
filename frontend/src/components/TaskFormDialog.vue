@@ -124,7 +124,7 @@ async function save() {
           <el-form-item v-if="!isBug" label="关联工作项（可选）">
             <el-select v-model="form.relatedNodeId" clearable filterable placeholder="不关联" style="width:100%">
               <el-option v-if="originalRelatedMissing && task?.relatedNodeId" :value="task.relatedNodeId" :label="task.relatedNodeName || '原关联工作项'" />
-              <el-option v-for="item in workItems" :key="item.id" :value="item.id" :label="`${item.moduleName || '项目级'} / ${item.name}`" />
+              <el-option v-for="item in workItems" :key="item.id" :value="item.id" :label="`${item.moduleName || '未分组'} / ${item.name}`" />
             </el-select>
           </el-form-item>
           <el-form-item :label="isBug ? '问题背景' : '任务情况'"><el-input v-model="form.situation" type="textarea" :rows="2" maxlength="2000" show-word-limit placeholder="当前进展、问题或背景" /></el-form-item>

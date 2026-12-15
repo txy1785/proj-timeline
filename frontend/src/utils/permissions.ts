@@ -1,4 +1,5 @@
 import type { ModuleItem, NodeItem, Task, User } from '../api/types'
+import { taskGroupLabels } from './workItem'
 
 export function isProjectManager(user: User | null | undefined, members: User[]): boolean {
   return !!user && user.active !== false && user.globalRole !== 'VIEWER'
@@ -37,9 +38,25 @@ export function canEditTask(user: User | null | undefined, members: User[], node
   return canManageNode(user, members, origin) && (task.kind === 'BUG' ? origin?.status !== 'CANCELLED' : !isNodeClosed(origin))
 }
 
-export function canEditModule(user: User | null | undefined, members: User[], module: ModuleItem): boolean {
+export function canEditModule(user: User | null | undefined, members: User[], module: Pick<ModuleItem, 'ownerId'>): boolean {
   return !!user && user.active !== false && user.globalRole !== 'VIEWER'
     && (isProjectManager(user, members) || module.ownerId === user.id)
+}
+
+/** 新建与移动共用的可选分组。移动时排除全部来源，不替代对原任务及归档状态的授权。 */
+export function taskGroupTargets(user: User | null | undefined, members: User[], projectId: number,
+  modules: (Omit<ModuleItem, 'projectId'> & { projectId?: number | null })[], sources: NodeItem[] = []) {
+  const excluded = new Set(sources.map(node => node.moduleId ?? null))
+  const groups = modules.filter(item => item.projectId == null || item.projectId === projectId)
+  const labels = taskGroupLabels(groups)
+  const options = groups
+    .filter(item => !excluded.has(item.id) && canEditModule(user, members, item))
+    .map(item => ({ value: String(item.id), label: labels.get(item.id) || item.name, ownerId: item.ownerId, ownerName: item.ownerName }))
+  if (isProjectManager(user, members) && !excluded.has(null)) {
+    const pm = members.find(member => member.projectRole === 'PM')
+    options.push({ value: 'project', label: '未分组', ownerId: pm?.id || 0, ownerName: pm?.name || '' })
+  }
+  return options
 }
 
 export function isNodeClosed(node: NodeItem | null | undefined): boolean {

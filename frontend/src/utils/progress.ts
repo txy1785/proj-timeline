@@ -33,8 +33,8 @@ export function scheduleProgress(nodes: ScheduleNode[], today: string, plan?: { 
 
 /** 判定优先级：逾期 > 受阻 > 待排期 > 暂无逾期；有待排期项时不能宣称按计划。 */
 export function scheduleVerdict(progress: Pick<ScheduleProgress, 'total' | 'done' | 'behind' | 'blocked' | 'unscheduled'>): { label: string; tone: 'success' | 'danger' | 'info' } {
-  if (!progress.total) return { label: '尚无有效工作项', tone: 'info' }
-  if (progress.done === progress.total) return { label: '已登记工作项全部交付', tone: 'success' }
+  if (!progress.total) return { label: '尚无有效任务', tone: 'info' }
+  if (progress.done === progress.total) return { label: '已登记任务全部交付', tone: 'success' }
   if (progress.behind) return { label: `落后 ${progress.behind} 项`, tone: 'danger' }
   if (progress.blocked) return { label: `受阻 ${progress.blocked} 项，暂无逾期`, tone: 'info' }
   if (progress.unscheduled) return { label: `待排期 ${progress.unscheduled} 项`, tone: 'info' }

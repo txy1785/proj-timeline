@@ -13,12 +13,12 @@ const extraUnscheduled = computed(() => props.progress.behind ? props.progress.u
   <section class="surface progress-summary" aria-label="项目进度">
     <div class="progress-headline">
       <el-tag :type="verdict.tone" effect="dark" size="large">{{ verdict.label }}</el-tag>
-      <p v-if="!progress.total" class="muted">现有工作项均已取消，新建工作项后这里会对照计划显示进度。</p>
+      <p v-if="!progress.total" class="muted">现有任务均已取消，添加任务后可查看进度。</p>
       <template v-else>
         <p v-if="today && progress.due">
           已过计划完成日 <strong>{{ progress.due }}</strong> 项，其中已交付 <strong>{{ progress.dueDone }}</strong> 项
         </p>
-        <p v-else-if="today">还没有过计划完成日的工作项。</p>
+        <p v-else-if="today">还没有超过截止日的任务。</p>
         <p class="muted">已登记任务 {{ progress.total }} 项，已交付 {{ progress.done }} 项<template v-if="extraUnscheduled">，另有 {{ extraUnscheduled }} 项待排期</template>
           <RouterLink v-if="progress.behind" class="danger" :to="`/projects/${projectId}/work-items?risk=overdue`">查看逾期 →</RouterLink>
         </p>

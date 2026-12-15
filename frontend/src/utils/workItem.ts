@@ -1,4 +1,15 @@
-import type { NodeItem, NodeStatus, WorkItemType } from '../api/types'
+import type { ModuleItem, NodeItem, NodeStatus, WorkItemType } from '../api/types'
+
+/** 同名组和系统选项重名时才显示编号。过滤权限或排除移动来源前，先按整个项目计算。 */
+export function taskGroupLabels(modules: Pick<ModuleItem, 'id' | 'name'>[]) {
+  const seen = new Set(['未分组', '全部分组'])
+  const ambiguous = new Set<string>()
+  for (const { name } of modules) {
+    if (seen.has(name)) ambiguous.add(name)
+    seen.add(name)
+  }
+  return new Map(modules.map(({ id, name }) => [id, ambiguous.has(name) ? `${name} #${id}` : name]))
+}
 
 /** 工作项类型的中文标签，全站唯一来源。 */
 export const WORK_ITEM_TYPE_LABELS: Record<WorkItemType, string> = {

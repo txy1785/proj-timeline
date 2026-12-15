@@ -9,7 +9,7 @@ import { useAppStore } from '../stores/app'
 import { useWorkItemDraft, workItemDraftKey } from '../composables/useWorkItemDraft'
 import { isProjectManager, isWorkItemManager } from '../utils/permissions'
 import { selectableMembers } from '../utils/member'
-import { WORK_ITEM_TYPE_LABELS, WORK_ITEM_TYPES } from '../utils/workItem'
+import { WORK_ITEM_TYPE_LABELS, WORK_ITEM_TYPES, taskGroupLabels } from '../utils/workItem'
 
 const props = defineProps<{
   openSchedule?: boolean
@@ -81,14 +81,15 @@ let generation = 0
 function snapshot(): DraftSnapshot { return { form: { ...form }, location: location.value, requirements: [...requirements.value] } }
 /** 同步深度监听：每次输入立即落盘，刷新或崩溃时不丢最后一次修改。 */
 watch([form, location, requirements], () => {
-  if (props.modelValue) persistDraft(snapshot(), form.name.trim() || '未命名工作项')
+  if (props.modelValue) persistDraft(snapshot(), form.name.trim() || '未命名任务')
 }, { deep: true, flush: 'sync' })
 const isPm = computed(() => isProjectManager(auth.user, props.members))
+const groupLabels = computed(() => taskGroupLabels(props.modules || []))
 const modules = computed(() => (props.modules || []).filter(module => isPm.value || module.ownerId === auth.user?.id))
 const projectLevelAllowed = computed(() => isPm.value && props.canCreateProjectLevel !== false)
 const chooseLocation = computed(() => !form.id && props.modules !== undefined && props.moduleId === undefined)
-const locationName = computed(() => props.workItem?.moduleName || props.modules?.find(module => module.id === location.value)?.name
-  || (location.value === 0 ? '项目级工作项' : '当前模块'))
+const locationName = computed(() => groupLabels.value.get(location.value) || props.workItem?.moduleName
+  || (location.value === 0 ? '未分组' : '当前分组'))
 /** 历史成果只允许项目经理在新建时录入。 */
 const historicalMode = computed(() => !form.id && isPm.value && form.historical)
 /** 实际日期上限只取真实业务日期，未加载时不以本机日期冒充。 */
@@ -213,7 +214,7 @@ async function changeLocation(value: number) {
   if (!ownerId || ownerId === form.ownerId) return
   if (ownerTouched.value && form.ownerId) {
     try {
-      await ElMessageBox.confirm('是否同时改用该位置的默认负责人？你也可以保留当前已选择的负责人。', '负责人默认值', {
+      await ElMessageBox.confirm('是否同时改用所选分组的默认负责人？你也可以保留当前已选择的负责人。', '负责人默认值', {
         confirmButtonText: '改用默认负责人', cancelButtonText: '保留当前负责人'
       })
     } catch { return }
@@ -236,7 +237,7 @@ function validateHistorical() {
 }
 
 function validate() {
-  if (!form.name.trim()) { nameError.value = '请填写工作项名称'; return false }
+  if (!form.name.trim()) { nameError.value = '请填写任务名称'; return false }
   if (!validateHistorical()) return false
   if (form.planStart && form.planEnd && form.planEnd < form.planStart) {
     dateError.value = '计划结束日期不能早于开始日期'
@@ -245,17 +246,17 @@ function validate() {
   }
   if (form.id) {
     if (!isWorkItemManager(auth.user, props.members, props.workItem) || props.workItem?.projectStatus === 'ARCHIVED') {
-      ElMessage.warning('当前没有编辑该工作项的权限'); return false
+      ElMessage.warning('你没有编辑此任务的权限'); return false
     }
   } else if (chooseLocation.value) {
     if (location.value < 0 || (location.value === 0 && !projectLevelAllowed.value)
       || (location.value > 0 && !modules.value.some(module => module.id === location.value))) {
-      ElMessage.warning('请选择有创建权限的所属位置'); return false
+      ElMessage.warning('请选择有创建权限的分组'); return false
     }
   } else if (location.value !== initialLocation()) {
-    ElMessage.warning('所属位置与当前上下文不一致，请重新打开表单'); return false
+    ElMessage.warning('分组已变化，请重新打开表单'); return false
   } else if (location.value === 0 && !projectLevelAllowed.value) {
-    ElMessage.warning('只有项目经理或管理员可以创建项目级工作项'); return false
+    ElMessage.warning('只有项目经理或管理员可以创建未分组任务'); return false
   }
   return true
 }
@@ -286,7 +287,7 @@ async function save(continueNext = false) {
     clearSubmitted(submitted)
     if (submittedGeneration !== generation) return
     if (continueNext && !form.id) {
-      ElMessage.success('工作项已创建，可继续新建下一项')
+      ElMessage.success('任务已创建，可继续新建下一项')
       resetForNext()
       resetBaseline(snapshot())
       emit('saved', value, { continue: true })
@@ -294,7 +295,7 @@ async function save(continueNext = false) {
     }
     clearDraft()
     emit('update:modelValue', false)
-    ElMessage.success(form.id ? '工作项已更新' : '工作项已创建，可补充交付资料并开始工作')
+    ElMessage.success(form.id ? '任务已更新' : '任务已创建，可补充交付资料并开始工作')
     emit('saved', value)
   } catch (e) {
     if (submittedGeneration === generation) ElMessage.error((e as Error).message)
@@ -342,10 +343,10 @@ async function save(continueNext = false) {
         </div>
         <details class="context-help historical-help"><summary>历史日期说明</summary><p>实际完成日期用于周报归周；未知的计划日期请留空。</p></details>
       </template>
-      <el-form-item label="所属位置">
-        <el-select v-if="chooseLocation" :model-value="location < 0 ? undefined : location" placeholder="选择功能模块或项目级位置" style="width:100%" @update:model-value="location = Number($event)" @change="changeLocation">
-          <el-option v-for="module in modules" :key="module.id" :label="module.name" :value="module.id" />
-          <el-option v-if="projectLevelAllowed" label="项目级工作项" :value="0" />
+      <el-form-item v-if="location > 0 || props.modules?.length" label="任务分组">
+        <el-select v-if="chooseLocation" :model-value="location < 0 ? undefined : location" placeholder="选择分组" style="width:100%" @update:model-value="location = Number($event)" @change="changeLocation">
+          <el-option v-for="module in modules" :key="module.id" :label="groupLabels.get(module.id)" :value="module.id" />
+          <el-option v-if="projectLevelAllowed" label="未分组" :value="0" />
         </el-select>
         <el-input v-else :model-value="locationName" disabled />
 

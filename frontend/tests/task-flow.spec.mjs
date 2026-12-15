@@ -484,7 +484,7 @@ test('delivery requirements entered when publishing need a reason for structural
   })
 
   await page.goto('/projects/1/work-items')
-  await page.getByRole('button', { name: '按模块分组', exact: true }).click()
+  await page.getByRole('button', { name: '任务分组', exact: true }).click()
   await page.locator('.group-row').filter({has:page.getByRole('link',{name:'订单与支付',exact:true})}).getByRole('button',{name:'新建任务',exact:true}).click()
   const form=page.getByRole('dialog',{name:'新建任务',exact:true})
   await form.locator('.el-form-item').filter({hasText:'任务名称'}).locator('input').fill('库存预警接口')
@@ -498,7 +498,8 @@ test('delivery requirements entered when publishing need a reason for structural
   await expect(form.locator('.requirement-row textarea')).toHaveCount(3)
   await form.getByRole('button',{name:'保存',exact:true}).click()
   await expect(form).toBeHidden()
-  await expect(page).toHaveURL(/\/projects\/1\/work-items$/)
+  await expect(page).toHaveURL('/projects/1/work-items?group=module')
+  await expect(page.getByRole('button', { name: '任务分组', exact: true })).toHaveAttribute('aria-pressed', 'true')
   expect(createdBody).toMatchObject({name:'库存预警接口',moduleId:2,requirements:['接口文档 v1','联调记录']})
 
   await page.goto('/nodes/200')

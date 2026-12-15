@@ -29,7 +29,17 @@ let version=0
 async function load(){
   const current=++version
   loading.value=true;error.value=''
-  try{const value=await api<PageResponse<Notification>>('GET','/notifications',undefined,{page:page.value,size:20});if(current===version)data.value=value}
+  try {
+    const value = await api<PageResponse<Notification>>('GET','/notifications',undefined,{page:page.value,size:20})
+    // 仅改系统通知的固定前缀，标题中的分组名保持原样。
+    for (const item of value.list) {
+      if (item.type === 'CHANGE_REQUEST_SUBMITTED' || item.type === 'CHANGE_REQUEST_DECIDED') {
+        item.title = item.title.replace(/^模块「/, '分组「')
+        if (item.link && /^\/projects\/\d+\/settings$/.test(item.link)) item.link += '?tab=requests'
+      }
+    }
+    if (current === version) data.value = value
+  }
   catch(e){if(current===version){error.value=(e as Error).message;data.value=undefined}}
   finally{if(current===version)loading.value=false}
 }

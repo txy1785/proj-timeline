@@ -93,8 +93,8 @@ test('快速新建：刷新后仍保留手动选择的位置，连续两次创�
 
   await page.getByRole('button', { name: '筛选', exact: true }).click()
   await page.locator('.filters-panel .el-select').first().click()
-  await page.getByRole('option', { name: '项目任务' }).click()
-  await expect(target).toContainText('项目任务')
+  await page.getByRole('option', { name: '未分组' }).click()
+  await expect(target).toContainText('未分组')
 })
 
 test('批量新建：超时与业务码错误标为结果未知且不重试，HTTP 4xx 可重试', async ({ page }) => {
@@ -167,7 +167,7 @@ test('批量选择只作用于可见行：筛选或折叠后自动清除不可�
   await expect(page.getByText('已选 1 项')).toBeVisible()
   await expect(row(page, '原功能工作项').locator('.el-checkbox')).not.toHaveClass(/is-checked/)
 
-  await page.getByRole('button', { name: '按模块分组', exact: true }).click()
+  await page.getByRole('button', { name: '任务分组', exact: true }).click()
   await page.locator('tbody').filter({ hasText: '订单与支付' }).locator('.group-toggle').click()
   await expect(row(page, '订单接口开发')).toHaveCount(0)
   await expect(page.locator('.bulk-bar')).toHaveCount(0)
