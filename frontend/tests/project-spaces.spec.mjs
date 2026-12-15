@@ -65,7 +65,35 @@ test('同日到期的两项都画逾期区间，已开工的另有工期条，�
   await expect(chart.locator('.zoom')).toHaveText('放大时间轴')
 })
 
-test('跨月甘特图按月分层，悬停、聚焦不遮住刻度，任务链接保留完整起止日期',async({page})=>{
+test('时间线的任务、状态和负责人分开阅读，三个月内的逾期时间按真实日期绘制',async({page})=>{
+  const {task,other}=await sample(page)
+  Object.assign(task,{name:'多轮面试改造',ownerName:'管理员',planStart:'2026-10-23',planEnd:'2026-10-23',actualStart:'2026-10-23'})
+  Object.assign(other,{name:'多轮面试',status:'NOT_STARTED',ownerId:null,ownerName:null,planStart:task.planStart,planEnd:task.planEnd})
+  await page.route('**/api/context',route=>reply(route,{businessDate:'2026-12-15',timeZone:'Asia/Shanghai',unreadCount:0}))
+  await page.setViewportSize({width:1097,height:883})
+  await page.goto('/projects/1/timeline')
+  const chart=page.locator('.gantt')
+  await chart.waitFor()
+  const row=chart.locator('[data-task="106"]')
+  await expect(chart.locator('.gantt-head .fixed>span')).toHaveText(['任务','负责人'])
+  await expect(row.locator('.task-info')).toHaveText('进行中')
+  await expect(row.locator('.task-title')).not.toContainText(/管理员|订单与支付/)
+  await expect(row.locator('.fixed>.owner')).toContainText('管理员')
+  await expect(chart.locator('[data-task="107"] .owner')).toContainText('未分配')
+  await expect(chart.locator('.ruler .month')).toHaveCount(0)
+  await expect(chart.locator('.ruler')).toContainText('10/23')
+  await expect(chart.locator('.ruler')).toContainText('11/')
+  await expect(chart.locator('.ruler .today')).toContainText('今天12/15')
+  await expect(chart.locator('.event')).toHaveText(['逾期 53 天','逾期 53 天'])
+  await expect(row.locator('.mark.plan')).toHaveAttribute('data-to','2026-10-23')
+  await expect(row.locator('.mark.running')).toHaveAttribute('data-to','2026-12-15')
+  await fit(page,320)
+  await expect(row.locator('.task-info .owner')).toHaveText('负责人 管理员')
+  await expect(row.locator('.fixed>.owner')).toHaveCount(0)
+  await expect(row.locator('.task-name')).toHaveAttribute('href','/nodes/106')
+})
+
+test('跨月甘特图每个刻度都带月日，悬停、聚焦不遮住刻度，任务链接保留完整起止日期',async({page})=>{
   await page.clock.install()
   const {task,other}=await sample(page)
   for(const node of [task,other]) Object.assign(node,{planStart:'2026-11-02',planEnd:'2026-11-02',actualStart:'2026-11-02'})
@@ -73,7 +101,8 @@ test('跨月甘特图按月分层，悬停、聚焦不遮住刻度，任务链�
   await page.goto('/projects/1/timeline')
   const chart=page.locator('.gantt')
   await expect(chart.locator('.date-head span')).toHaveText(['计划开始','截止日'])
-  await expect(chart.locator('.month')).toHaveText(['11月','12月'])
+  await expect(chart.locator('.ruler time').first()).toHaveText('11/02')
+  await expect(chart.locator('.ruler .today time')).toHaveText('12/14')
   const plot=chart.locator('.plot').first()
   await expect(plot).toHaveAccessibleName(/逾期未交 42 天.*实际开始至今 2026-11-02 至 2026-12-14/)
   await plot.hover()
@@ -90,7 +119,8 @@ test('跨月甘特图按月分层，悬停、聚焦不遮住刻度，任务链�
       const ticks=Array.from(root.querySelectorAll('.tick'),el=>el.getBoundingClientRect()).sort((a,b)=>a.x-b.x)
       const interval=root.querySelector('.overdue').getBoundingClientRect()
       const today=root.querySelector('.today-line').getBoundingClientRect()
-      return ticks.length>1 && ticks.every((tick,i)=>tick.left>=bounds.left-1 && tick.right<=bounds.right+1
+      return Array.from(root.querySelectorAll('.tick time')).every(el=>el.textContent===el.dateTime.slice(5).replace('-','/'))
+        && ticks.length>1 && ticks.every((tick,i)=>tick.left>=bounds.left-1 && tick.right<=bounds.right+1
         && (i===0 || ticks[i-1].right<=tick.left+1)) && Math.abs(interval.right-today.left)<1.5
     })).toBe(true)
   }
@@ -465,7 +495,7 @@ test('项目导航直接进入每周进展与设置，模块入口和分组操�
   await prepare(page,'USER',2)
   await page.goto('/projects/1/work-items')
   const tabs=page.getByRole('navigation',{name:'当前项目'})
-  await expect(tabs.getByRole('link')).toHaveText(['任务清单','时间线','资料','每周进展','成员与设置'])
+  await expect(tabs.getByRole('link')).toHaveText(['任务','时间线','资料','每周进展','成员与设置'])
   await expect(button(tabs,'更多')).toHaveCount(0)
   await button(page,'按模块分组').click()
   await page.getByRole('link',{name:'管理分组',exact:true}).click()
@@ -648,6 +678,7 @@ test('不同模块同名任务显示归属，窄屏改期后日期仍在可视�
   await page.goto('/projects/1/timeline?view=chart')
   await expect(page.locator('.task-name')).toHaveText([task.name,task.name,task.name])
   await expect(page.locator('.task-info')).toContainText(['订单与支付','会员中心','项目任务'])
+  await expect(page.locator('.task-info .origin')).toContainText(['模块 订单与支付','模块 会员中心'])
   await expect(page.getByRole('link',{name:'订单接口开发 · 会员中心',exact:true})).toHaveAttribute('href','/nodes/311')
   await expect(page.getByRole('link',{name:'会员中心',exact:true})).toHaveAttribute('href','/projects/1/modules/3')
   await expect(page.getByRole('link',{name:'订单与支付',exact:true})).toHaveAttribute('href','/projects/1/modules/2')

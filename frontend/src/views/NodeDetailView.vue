@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { api } from '../api/client'
-import type { Attachment, NodeItem, NodeLog, NodeStatus, NoteRecord, Task, TaskStatus } from '../api/types'
+import type { Attachment, NodeItem, NodeStatus, NoteRecord, Task, TaskStatus } from '../api/types'
 import { useAuthStore } from '../stores/auth'
 import { useProjectStore } from '../stores/project'
 import { useAppStore } from '../stores/app'
@@ -12,6 +12,7 @@ import { TASK_NEXT_ACTION, TASK_STATUSES, TASK_STATUS_LABELS, TASK_STATUS_TYPES 
 import { hasWorkItemRisk, NODE_STATUS_LABELS, NODE_STATUS_TYPES, WORK_ITEM_TYPE_LABELS } from '../utils/workItem'
 import { BUG_NEXT_ACTION, BUG_STATUS_LABELS } from '../utils/bug'
 import { formatDateTime } from '../utils/format'
+import { nodeActivity } from '../utils/nodeLog'
 import TaskPlan from '../components/TaskPlan.vue'
 import { daysBetween } from '../utils/date'
 import { hasAssignableOwner } from '../utils/member'
@@ -25,11 +26,6 @@ import { useNoteDraft } from '../composables/useNoteDraft'
 
 type CorrectionMode = 'delivery' | 'reopen' | 'dates' | 'move'
 const UNDO_WINDOW_MS = 60_000
-const LOG_FIELD_LABELS: Record<string, string> = {
-  status: '状态', actualStart: '实际开始', actualEnd: '实际完成', moduleId: '模块', moduleName: '模块',
-  ownerId: '负责人', ownerName: '负责人', name: '名称', reason: '原因',
-  deliverables: '交付要求快照', requirements: '交付要求快照', requirementSnapshot: '交付要求快照'
-}
 
 const props = withDefaults(defineProps<{ initialView?: 'list' | 'kanban' }>(), { initialView: 'list' })
 const route = useRoute()
@@ -97,7 +93,10 @@ const filteredTasks = computed(() => legacyTasks.value.filter(task => statusFilt
 const filteredBugs = computed(() => bugs.value.filter(task => bugStatus.value === 'ALL' || task.status === bugStatus.value))
 const columns = computed(() => TASK_STATUSES.map(status => ({ status, label: TASK_STATUS_LABELS[status], tasks: filteredTasks.value.filter(task => task.status === status) })))
 const canReportBug = computed(() => !loading.value && !error.value && !auth.isViewer && node.value?.projectStatus === 'ACTIVE' && node.value.status !== 'CANCELLED')
-const logs = computed(() => node.value?.logs || [])
+const logs = computed(() => (node.value?.logs || []).map(log => ({
+  id: log.id, userName: log.userName, createdAt: log.createdAt,
+  ...nodeActivity(log, members.value, modules.value)
+})))
 
 async function load(refreshContext = false) {
   const current = ++generation
@@ -320,41 +319,6 @@ async function unblock() {
   catch (e) { ElMessage.error((e as Error).message); await load(true) }
   finally { busyNode.value = false }
 }
-function logDetail(log: NodeLog) {
-  let text = log.detail || log.summary || log.description || '工作项信息已更新'
-  for (const [status, label] of Object.entries({ ...NODE_STATUS_LABELS, ...TASK_STATUS_LABELS })) text = text.replaceAll(status, label)
-  return text
-}
-function parseLogValue(value: unknown): unknown {
-  if (typeof value !== 'string') return value
-  try { return JSON.parse(value) } catch { return value }
-}
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object' && !Array.isArray(value)
-}
-function formatLogValue(key: string, value: unknown): string {
-  if (value === null || value === undefined || value === '') return '—'
-  if (key === 'status' && typeof value === 'string') return NODE_STATUS_LABELS[value as NodeStatus] || value
-  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return String(value)
-  return JSON.stringify(value, null, 2)
-}
-/** 已知字段按中文标签逐项列出；无法识别的结构保留原文，避免丢失审计信息。 */
-function logChanges(log: NodeLog) {
-  const before = parseLogValue(log.beforeValue)
-  const after = parseLogValue(log.afterValue)
-  if (before === undefined && after === undefined) return { rows: [], raw: '' }
-  if (!isPlainObject(before ?? {}) || !isPlainObject(after ?? {})) return { rows: [], raw: JSON.stringify({ before, after }, null, 2) }
-  const from = (before || {}) as Record<string, unknown>
-  const to = (after || {}) as Record<string, unknown>
-  const keys = [...new Set([...Object.keys(from), ...Object.keys(to)])]
-  const rows = keys.filter(key => LOG_FIELD_LABELS[key]).map(key => ({ key, label: LOG_FIELD_LABELS[key], before: formatLogValue(key, from[key]), after: formatLogValue(key, to[key]) }))
-  const unknown = keys.filter(key => !LOG_FIELD_LABELS[key])
-  const raw = unknown.length ? JSON.stringify({ before: pick(from, unknown), after: pick(to, unknown) }, null, 2) : ''
-  return { rows, raw }
-}
-function pick(source: Record<string, unknown>, keys: string[]) {
-  return Object.fromEntries(keys.filter(key => key in source).map(key => [key, source[key]]))
-}
 </script>
 
 <template>
@@ -449,7 +413,24 @@ function pick(source: Record<string, unknown>, keys: string[]) {
             @uploaded="onNoteUploaded" @removed="onNoteFileRemoved" @count="noteCount = $event" @risk-change="load(true)" />
           <details v-if="logs.length" class="activity" :open="activeTab==='activity'">
             <summary>操作记录 · {{ logs.length }}</summary>
-            <article v-for="log in logs" :key="log.id" class="node-log"><strong>{{ logDetail(log) }}</strong><p class="muted">{{ log.userName || '系统' }} · {{ formatDateTime(log.createdAt) }}</p><details v-if="logChanges(log).rows.length || logChanges(log).raw" class="log-changes"><summary>查看变更前后</summary><dl v-for="row in logChanges(log).rows" :key="row.key"><dt>{{ row.label }}</dt><dd><span class="log-before">{{ row.before }}</span><span aria-hidden="true"> → </span><span class="sr-only">变更为</span><span>{{ row.after }}</span></dd></dl><pre v-if="logChanges(log).raw">{{ logChanges(log).raw }}</pre></details></article>
+            <article v-for="log in logs" :key="log.id" class="node-log">
+              <header>
+                <strong>{{ log.title }}</strong>
+                <span class="muted">{{ log.userName || '系统' }} · <time :datetime="log.createdAt">{{ formatDateTime(log.createdAt) }}</time></span>
+              </header>
+              <dl v-if="log.changes.length" class="log-changes">
+                <div v-for="(change, index) in log.changes" :key="index">
+                  <dt>{{ change.label }}</dt>
+                  <dd>
+                    <template v-if="change.before">
+                      <span class="log-before">{{ change.before }}</span>
+                      <span aria-hidden="true"> → </span><span class="sr-only">变更为</span>
+                    </template>
+                    <span>{{ change.value }}</span>
+                  </dd>
+                </div>
+              </dl>
+            </article>
           </details>
         </section>
         <nav class="surface related-links" aria-label="任务相关内容">
@@ -540,10 +521,19 @@ function pick(source: Record<string, unknown>, keys: string[]) {
 .node-panel :deep(.el-drawer__body){padding-top:8px}
 .node-panel :deep(.el-drawer__title){font-size:18px}
 .node-panel :deep(.el-table){width:100%}
-.node-log>strong{font-weight:500}
-.node-log p{margin:5px 0}
+.node-log{padding:14px 0;overflow-wrap:anywhere}
+.node-log+.node-log{border-top:1px solid var(--line)}
+.node-log:last-child{padding-bottom:0}
+.node-log header{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:4px 14px}
+.node-log strong{font-weight:600}
+.node-log .muted{font-size:13px}
+.log-changes{display:grid;gap:4px;margin:8px 0 0;font-size:13px;line-height:1.65}
+.log-changes>div{display:grid;grid-template-columns:5em minmax(0,1fr);gap:8px}
+.log-changes dt,.log-before{color:var(--muted)}
+.log-changes dd{margin:0;white-space:pre-wrap}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 .material-files{padding-top:28px;margin-top:28px;border-top:1px solid var(--line)}.section-heading{display:flex;align-items:center;justify-content:space-between;gap:18px;margin:14px 0 20px}.section-heading h2,.section-heading p{margin:0 0 8px}.status-filter{width:160px;margin-bottom:15px}.issue-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:18px 0;border-bottom:1px solid var(--line)}.issue-row p{font-size:13px;margin:7px 0 0}.issue-title{height:auto;font-size:15px;white-space:normal;line-height:1.7;text-align:left}.issue-title :deep(span){white-space:normal;overflow-wrap:anywhere}
-.node-log{padding:18px 0;border-bottom:1px solid var(--line)}.node-log p{font-size:13px}.log-changes{margin-top:8px;font-size:13px}.log-changes summary{cursor:pointer;color:var(--blue)}.log-changes dl{display:grid;grid-template-columns:7em minmax(0,1fr);gap:8px;margin:8px 0}.log-changes dt{color:var(--muted)}.log-changes dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}.log-before{color:var(--muted);text-decoration:line-through}.log-changes pre{margin:8px 0 0;padding:10px;background:#f6f8fb;border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto}.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}.node-kanban{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}.node-kanban-column{padding:16px;background:#f1f4f9;border-radius:10px;min-height:200px}.node-kanban-card{background:#fff;padding:16px;border:1px solid var(--line);border-radius:8px;margin-top:12px}
+.node-kanban{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}.node-kanban-column{padding:16px;background:#f1f4f9;border-radius:10px;min-height:200px}.node-kanban-card{background:#fff;padding:16px;border:1px solid var(--line);border-radius:8px;margin-top:12px}
 @media(max-width:1050px){
   .detail-grid{column-gap:12px}
   .detail-grid>.followup{padding:16px}

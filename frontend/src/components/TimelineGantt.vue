@@ -134,11 +134,11 @@ function canPlan(node:TimelineTask) {
     <div ref="viewport" class="gantt-scroll" :class="{daily:scale?.daily}" :tabindex="zoom>1 ? 0 : undefined" @scroll.passive="scrollLeft=viewport?.scrollLeft || 0">
       <div v-if="scale" class="gantt-row gantt-head">
         <div v-if="!stacked" class="fixed">
-          <span>任务与负责人</span>
+          <span>任务</span>
+          <span>负责人</span>
           <div class="date-head"><span>计划开始</span><span>截止日</span></div>
         </div>
-        <div class="ruler" :class="{grouped:scale.months.length}">
-          <span v-for="month in scale.months" :key="month.date" class="month" :style="{left:month.left+'%',width:month.width+'%'}">{{month.label}}</span>
+        <div class="ruler">
           <div
             v-for="tick in scale.ticks" :key="'tick-'+tick.date" class="tick" :class="{weekend:tick.weekend,today:tick.isToday,daily:scale.daily}"
             :style="{'--x':tick.left+'%'}">
@@ -146,26 +146,31 @@ function canPlan(node:TimelineTask) {
             <small v-if="tick.sub">{{tick.sub}}</small>
           </div>
           <span v-if="scale.todayTick && !scale.daily" class="tick today" :style="{'--x':scale.todayTick.left+'%',width:scale.todayTick.width+'px'}">
-            <time :datetime="businessDate">{{scale.todayTick.label}}</time><small>今天</small>
+            <small>今天</small><time :datetime="businessDate">{{scale.todayTick.label}}</time>
           </span>
         </div>
       </div>
       <div v-for="row in allRows" :key="row.key" :data-task="row.node?.id" :class="[row.part,{late:row.late,goal:row.goal,'agenda-task':row.node && row.part!=='done'}]" class="gantt-row item">
         <div v-if="row.node" class="fixed">
           <div class="task-title">
-            <i class="status-icon" :class="row.node.status" aria-hidden="true">
-              <svg v-if="row.node.status==='DONE'" viewBox="0 0 16 16"><path d="M3.5 8.1 6.6 11 12.4 5"/></svg>
-            </i>
             <RouterLink class="task-name" :aria-label="row.name" :to="'/nodes/'+row.node.id">{{row.node.name}}</RouterLink>
             <div class="task-info">
-              <span v-if="row.part!=='done'" class="state" :class="row.node.status">{{NODE_STATUS_LABELS[row.node.status]}}</span>
+              <span class="state" :class="row.node.status">
+                <i class="status-icon" :class="row.node.status" aria-hidden="true">
+                  <svg v-if="row.node.status==='DONE'" viewBox="0 0 16 16"><path d="M3.5 8.1 6.6 11 12.4 5"/></svg>
+                </i>
+                {{NODE_STATUS_LABELS[row.node.status]}}
+              </span>
               <span v-if="hasWorkItemRisk(row.node,'blocked')" class="purple">受阻</span>
-              <span>{{row.node.ownerName || '未分配'}}</span>
-              <RouterLink v-if="row.node.moduleId" :to="'/projects/'+projectId+'/modules/'+row.node.moduleId">{{row.node.moduleName}}</RouterLink>
+              <span v-if="stacked || !scale" class="owner">负责人 {{row.node.ownerName || '未分配'}}</span>
+              <span v-if="row.node.planNode && row.node.moduleId" class="origin">
+                模块 <RouterLink :to="'/projects/'+projectId+'/modules/'+row.node.moduleId">{{row.node.moduleName}}</RouterLink>
+              </span>
               <span v-else-if="row.node.planNode">项目任务</span>
               <span v-if="row.node.deliverableTotal">资料 {{row.node.deliverableProvided || 0}}/{{row.node.deliverableTotal}}</span>
             </div>
           </div>
+          <span v-if="!stacked && scale" class="owner"><span class="date-label">负责人 </span>{{row.node.ownerName || '未分配'}}</span>
           <div class="dates">
             <div v-if="row.node.planStart" class="start-day"><span class="date-label">计划开始 </span><time :datetime="row.node.planStart">{{displayDate(row.node.planStart)}}</time></div>
             <div v-if="canPlan(row.node)" class="reschedule">
@@ -226,7 +231,6 @@ function canPlan(node:TimelineTask) {
 .compact{--dates:144px}
 .wideDates{--dates:202px}
 .compact .fixed{padding-inline:12px;gap:6px}
-.compact .task-title{padding-left:21px}
 .chart-tools,.chart-tools h2,.keys,.keys span,.zoom,.zoom button,.task-info{display:flex;align-items:center}
 .chart-tools{padding:13px 18px;gap:10px 14px;flex-wrap:wrap;justify-content:space-between}
 .chart-tools h2{margin:0;gap:9px;flex-wrap:wrap;font-size:16px;line-height:1.45;font-weight:600}
@@ -244,28 +248,33 @@ function canPlan(node:TimelineTask) {
 .gantt-scroll{max-height:clamp(400px,67vh,920px);overflow:auto;position:relative;isolation:isolate;scroll-padding-top:62px;scrollbar-color:#c8cbd5 transparent;scrollbar-width:thin}
 .gantt-row{width:calc(var(--fixed) + var(--canvas));display:grid;grid-template-columns:var(--fixed) var(--canvas);align-items:stretch;--row:#fff;background:var(--row);border-top:1px solid #edecf1}
 .gantt-head{position:sticky;top:0;z-index:4;--row:var(--paper);color:#62697b;font-size:13px;box-shadow:0 1px var(--rule);border-color:var(--rule)}
-.fixed{display:grid;grid-template-columns:minmax(0,1fr) var(--dates);align-items:center;gap:12px;background:var(--row);padding:11px 16px 11px 18px;position:sticky;left:0;z-index:2;border-right:1px solid var(--rule);min-width:0}
+.fixed{display:grid;grid-template-columns:minmax(0,1fr) 16% var(--dates);align-items:center;gap:12px;background:var(--row);padding:11px 16px 11px 18px;position:sticky;left:0;z-index:2;border-right:1px solid var(--rule);min-width:0}
+.goal .fixed,.undated .fixed{grid-template-columns:minmax(0,1fr) var(--dates)}
+.owner,.origin{min-width:0;overflow-wrap:anywhere}
+.fixed>.owner{font-size:13px;color:#464e5c}
+.origin a{color:var(--accent)}
 .ruler,.lane{position:relative;overflow:hidden}
-.ruler{height:56px;font-size:12px}
-.month{position:absolute;top:0;line-height:26px;height:27px;text-align:center;border-bottom:1px solid var(--rule);color:#4f5564;font-weight:500}
-.month+.month{border-left:1px solid var(--rule)}
+.ruler{height:46px;font-size:12px;font-variant-numeric:tabular-nums}
+.daily .ruler{height:56px}
 .tick,.today-line{position:absolute;inset-block:0}
 .tick{left:var(--x);display:flex;align-items:center;justify-content:center;flex-direction:column;gap:2px;transform:translateX(-50%);min-width:44px;white-space:nowrap}
 .tick.daily{width:var(--unit);min-width:0;border-left:1px solid #edeef2}
 .tick time{font-weight:500}
 .tick small{font-size:12px}
 .weekend{background:#f3f4f7}
-.grouped .tick{top:27px}
 .today{font-weight:600;color:var(--accent)}
 .today small{background:var(--bar);color:#fff;padding:2px 5px;border-radius:5px;line-height:17px}
-.grouped .today{flex-direction:row-reverse;gap:4px;inset-block:31px 4px;border-radius:5px;background:var(--bar);color:#fff}
-.grouped .today small{padding:0;background:none}
-.grouped .today time{font-weight:600}
+.today:not(.daily){flex-direction:row;gap:4px;inset-block:11px;border-radius:5px;background:var(--bar);color:#fff}
+.today:not(.daily) small{padding:0;background:none}
+.today time{font-weight:600}
 
 .item{scroll-margin-block:8px;min-height:72px}
 .item:hover,.item:focus-within{--row:#f8f9fe}
-.task-title{padding-left:25px;position:relative;min-width:0}
-.status-icon{position:absolute;left:0;top:3px;border:1.6px solid #9ca3b2;border-radius:50%;width:15px;height:15px}
+.task-title{position:relative;min-width:0}
+.goal .task-title{padding-left:22px}
+.state{display:inline-flex;gap:5px;align-items:center;white-space:nowrap}
+.state.DONE{color:var(--ok)}
+.status-icon{display:inline-block;flex:none;border:1.5px solid #9ca3b2;border-radius:50%;width:12px;height:12px}
 .status-icon.IN_PROGRESS{border-color:var(--bar);background:linear-gradient(90deg,var(--bar) 50%,transparent 50%);box-shadow:inset 0 0 0 1.6px var(--row)}
 .status-icon.DONE{border:0;background:var(--actual)}
 .status-icon svg,.delivery svg{display:block;stroke:white;stroke-linecap:round;stroke-linejoin:round;fill:none;stroke-width:2.1}
@@ -326,7 +335,7 @@ function canPlan(node:TimelineTask) {
 .opened,.keys .opened-key{width:10px;height:10px;border-radius:50%;background:var(--bar)}
 .milestone.point,.keys .goal-key,.goal-icon{width:12px;height:12px;border-radius:2px;background:#8664c7;border:0;transform:rotate(45deg)}
 .milestone.point{transform:translate(-50%,-50%) rotate(45deg)}
-.goal-icon{top:5px;left:2px}
+.goal-icon{position:absolute;top:5px;left:2px}
 .bar-label{display:none;position:absolute;inset:0 12px;line-height:24px;font-size:12px;font-weight:500;white-space:nowrap;overflow:hidden;pointer-events:none}
 @container (min-width:90px){.plan .bar-label{display:block}}
 @container (min-width:132px){.gantt:not(.wideDates) :is(.running,.actual) .bar-label{display:block}}
@@ -352,13 +361,11 @@ function canPlan(node:TimelineTask) {
 .stacked .gantt-row{display:block}
 .stacked .fixed{width:var(--viewport);box-sizing:border-box;grid-template-columns:minmax(0,1fr) minmax(106px,34%);gap:5px;border-right:0;padding:6px 12px 2px}
 .stacked.wideDates .fixed{grid-template-columns:minmax(0,1fr) 134px}
-.stacked .task-title{display:grid;grid-template-columns:13px minmax(0,1fr);column-gap:6px;align-items:center;padding:0}
 .stacked .task-name,.stacked .day-goal,.stacked .task-info a{display:flex;align-items:center;min-height:44px;min-width:44px}
-.stacked .task-info{grid-column:2;column-gap:7px;align-items:baseline;margin-top:0}
-.stacked .task-title:has(.task-info a) .task-name{padding-top:10px}
-.stacked .task-title:has(.task-info a) .status-icon{margin-top:10px}
-.stacked .task-info a{padding-bottom:14px}
-.stacked .status-icon{position:static;width:13px;height:13px}
+.stacked .task-info{column-gap:7px;margin-top:0}
+.stacked .origin{display:flex;gap:5px;align-items:center}
+.stacked .origin a{flex:1 1 44px}
+.stacked .goal-icon{top:16px}
 .stacked .dates{display:flex;flex-direction:column;align-items:flex-end;gap:0;font-size:12px}
 .stacked .reschedule{margin:0}
 .stacked .reschedule :deep(.change-date){min-height:44px;padding:0;gap:3px}

@@ -3,7 +3,7 @@ import { prepare } from './helpers/task-fixture.mjs'
 
 const emptyModule = { id: 3, projectId: 1, name: '新建报表模块', ownerId: 2, ownerName: '李经理', nodes: [] }
 function moduleGroup(page) { return page.locator('.work-table tbody').filter({ has: page.locator('.group-row').getByRole('link', { name: emptyModule.name, exact: true }) }) }
-function workTab(page) { return page.getByRole('navigation', { name: '当前项目' }).getByRole('link', { name: '任务清单', exact: true }) }
+function workTab(page) { return page.getByRole('navigation', { name: '当前项目' }).getByRole('link', { name: '任务', exact: true }) }
 function moduleCard(page) { return page.locator('.module-card').filter({ has: page.getByRole('link', { name: emptyModule.name, exact: true }) }) }
 
 test('a newly created empty module appears immediately, survives reload and opens its work page', async ({ page }) => {

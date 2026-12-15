@@ -104,37 +104,31 @@ export function ganttScale(first:string,last:string,today:string,width:number) {
   const daily=dayWidth>=37
   const ticks:{date:string;left:number;label:string;sub:string;weekend:boolean;isToday:boolean}[]=[]
   const step=daily?1:[2,3,7,14,28].find(n=>n*dayWidth>=56) || 28*Math.ceil(56/(28*dayWidth))
-  const crossYear=start.slice(0,4)!==end.slice(0,4)
-  // 周刻度可以容纳月份时分两层读。更长的项目保留稀疏的完整日期，避免逐月铺满整张图。
-  const months:{date:string;left:number;width:number;label:string}[]=[]
-  if (!daily && dayWidth*28>=86) {
-    let cursor=start
-    while (cursor && cursor<=end) {
-      const next=addDays(cursor.slice(0,8)+'01',32).slice(0,8)+'01'
-      if (next<=cursor) break
-      const left=position(cursor)
-      const size=Math.min(100,position(next))-left
-      const label=(crossYear?cursor.slice(0,4)+'年':'')+Number(cursor.slice(5,7))+'月'
-      if (size*width/100>=(crossYear?83:44)) months.push({date:cursor,left,width:size,label})
-      cursor=next
-    }
-  }
-  const visibleMonths=new Set(months.map(month=>month.date.slice(0,7)))
+  const crossYear=first.slice(0,4)!==last.slice(0,4)
   // 贴边的标签会向内移动，按实际显示的位置为今天留出空间。
-  const todayLabel=visibleMonths.has(today.slice(0,7)) ? Number(today.slice(8))+'日' : shortDate(today)
-  const todayWidth=months.length ? (todayLabel.includes('/')?74:64) : 44
+  const todayWidth=72
   const inset=(center:number,size:number)=>{
     const edge=size/2+3
     return Math.max(edge,Math.min(center*width/100,width-edge))
   }
   const todayCenter=todayX!=null ? inset(todayX,todayWidth) : undefined
-  const todayTick=todayCenter==null?undefined:{left:todayCenter*100/width,label:todayLabel,width:todayWidth}
+  const todayTick=todayCenter==null?undefined:{left:todayCenter*100/width,label:shortDate(today),width:todayWidth}
   let previousRight=-Infinity
   // 周刻度从周一开始，长项目按可用宽度抽样，不逐日生成 DOM。
   const monday=weekStart(start)
   const weekdayIndex=daysBetween(monday,start)
   const offset=step%7===0 ? (7-weekdayIndex)%7 : 0
-  for(let i=offset;i<count;i+=step) {
+  // 一行直接读月日。优先标出真实起止日和今天，不把两端留白当成项目日期。
+  const firstDay=daily?0:daysBetween(start,first)
+  const lastDay=daily?count-1:firstDay+span-1
+  const lastCenter=inset(position(last,0.5),44)
+  const showLast=todayCenter==null || Math.abs(lastCenter-todayCenter)>=todayWidth/2+26
+  const indices=[firstDay]
+  for(let i=offset;i<lastDay;i+=step) {
+    if (i>firstDay) indices.push(i)
+  }
+  if (lastDay>firstDay) indices.push(lastDay)
+  for (const i of indices) {
     const date=addDays(start,i)
     const isToday=today===date
     let left=position(date,0.5)
@@ -142,16 +136,14 @@ export function ganttScale(first:string,last:string,today:string,width:number) {
     if (!daily) {
       const center=inset(left,44)
       if (todayCenter!=null && Math.abs(center-todayCenter)<todayWidth/2+26) continue
+      if (i!==lastDay && showLast && lastCenter-center<48) continue
       if (center-22<previousRight+4) continue
       previousRight=center+22
       left=center*100/width
     }
-    const inMonth=visibleMonths.has(date.slice(0,7))
-    const shortDay=daily && dayWidth<49 && i!==0 && !date.endsWith('-01') && week!=='周一'
     ticks.push({
-      date,left,
-      label:inMonth ? Number(date.slice(8))+'日' : shortDay ? date.slice(8) : shortDate(date),
-      sub:isToday?'今天':daily?week:crossYear && !months.length?date.slice(0,4):'',
+      date,left,label:shortDate(date),
+      sub:isToday?'今天':daily?week:crossYear?date.slice(0,4)+'年':'',
       weekend:daily && (week==='周六' || week==='周日'),isToday
     })
   }
@@ -168,5 +160,5 @@ export function ganttScale(first:string,last:string,today:string,width:number) {
     '--week':7*dayWidth+'px',
     '--monday':-weekdayIndex*dayWidth+'px'
   }
-  return {start,count,ticks,months,todayX,todayTick,daily,markStyle,position,grid}
+  return {start,count,ticks,todayX,todayTick,daily,markStyle,position,grid}
 }
