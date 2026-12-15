@@ -125,15 +125,21 @@ function relativeDay(date:string) {
   return ''
 }
 const nextStep = computed(() => {
-  if (!businessDate.value) return '业务日期暂不可用'
+  if (!businessDate.value) return {label:'业务日期暂不可用'}
   const next=agenda.value.upcoming[0]
   if (next) {
+    const when=relativeDay(next.date) || dayTitle(next.date)
+    if (next.tasks.length+next.goals.length===1) {
+      const task=next.tasks[0]
+      if (!task) return {label:when+'阶段目标',name:next.goals[0].name}
+      return {label:when+(startsNext(task)?'开始':'截止'),name:task.planNode?.name || task.name}
+    }
     const starts=next.tasks.filter(startsNext).length
     const due=next.tasks.length-starts
     const parts=[due && due+' 项到期',starts && starts+' 项开始',next.goals.length && next.goals.length+' 个阶段目标']
-    return (relativeDay(next.date) || dayTitle(next.date))+' · '+parts.filter(Boolean).join('，')
+    return {label:when+' · '+parts.filter(Boolean).join('，')}
   }
-  return remaining.value ? '' : '全部任务已交付'
+  return {label:remaining.value ? '暂无后续排期' : '全部任务已交付'}
 })
 const timeline = ref<HTMLElement>()
 async function rescheduled(nodeId:number) {
@@ -175,7 +181,7 @@ async function saved(node?:NodeItem,options?:{continue?:boolean}) {
         </div>
       </div>
       <div class="next" aria-live="polite">
-        <strong v-if="nextStep">{{nextStep}}</strong>
+        <strong :class="{named:nextStep.name}">{{nextStep.label}}<template v-if="nextStep.name"> · {{nextStep.name}}</template></strong>
         <div v-if="progress.behind || progress.blocked || progress.unscheduled" class="risks">
           <RouterLink v-if="progress.behind" class="danger" :to="'/projects/'+id+'/work-items?risk=overdue'">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 4v-.3"/></svg>
@@ -233,7 +239,9 @@ async function saved(node?:NodeItem,options?:{continue?:boolean}) {
 .legend i{width:13px;height:13px;border:1.5px solid #929ba9;border-radius:50%}
 .legend .ongoing{border-color:var(--accent);background:linear-gradient(90deg,var(--accent) 50%,transparent 50%);box-shadow:inset 0 0 0 1.5px white}
 .next,.risks{display:flex;align-items:center;flex-wrap:wrap;gap:6px 16px}
-.next strong{font-weight:500;color:#373e51}
+.next{min-width:0}
+.next strong{font-weight:500;color:#373e51;max-width:100%;text-wrap:pretty}
+.next strong.named{max-width:min(38ch,100%);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .risks{font-size:13px;color:var(--accent)}
 .risks a{min-height:28px;gap:5px}
 .risks .danger{color:var(--late);font-weight:500}
