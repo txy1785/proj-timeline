@@ -1,6 +1,5 @@
 import type { NodeItem, StageTarget } from '../api/types'
 import { addDays, compareOptionalDates, daysBetween, shortDate, weekday, weekStart } from './date'
-import { isNodeClosed } from './permissions'
 import { hasWorkItemRisk } from './workItem'
 
 export type TimelineTask = NodeItem & { planNode?: NodeItem }
@@ -9,33 +8,23 @@ export type GanttItem =
   | { goal:StageTarget; node?:never; part:'upcoming'|'past' }
 
 type Mark = {
-  kind:'plan'|'postponed'|'overdue'|'start'|'deadline'|'opened'|'running'|'actual'|'delivery'|'milestone'
+  kind:'plan'|'start'|'deadline'|'opened'|'actual'|'delivery'|'milestone'
   from:string
   to?:string
   label:string
 }
 
-function marksFor(item:GanttItem, today:string):Mark[] {
+function marksFor(item:GanttItem):Mark[] {
   if (item.goal) return [{kind:'milestone',from:item.goal.targetDate,label:'阶段目标'}]
-  const {planStart,planEnd,postponedFrom,actualStart,actualEnd,status}=item.node
+  const {planStart,planEnd,actualStart,actualEnd,status}=item.node
   const marks:Mark[]=[]
   if (planStart && planEnd) marks.push({kind:'plan',from:planStart,to:planEnd,label:'计划'})
   else if (planStart) marks.push({kind:'start',from:planStart,label:'计划开始'})
   else if (planEnd) marks.push({kind:'deadline',from:planEnd,label:'计划截止'})
 
-  // 推迟的是上次截止日，逾期从当前截止日次日算。两段可以同时存在。
-  if (planEnd && postponedFrom && postponedFrom<planEnd && !isNodeClosed(item.node)) {
-    marks.push({kind:'postponed',from:addDays(postponedFrom,1),to:planEnd,label:'截止日推迟'})
-  }
-  if (planEnd && today>planEnd && hasWorkItemRisk(item.node,'overdue')) {
-    marks.push({kind:'overdue',from:addDays(planEnd,1),to:today,label:'逾期未交'})
-  }
-
-  // 进行中只画从实开到业务日的已过时间，不推算完成量或未来结束日。
-  if (status==='IN_PROGRESS' && actualStart) {
-    marks.push(today && today>=actualStart
-      ? {kind:'running',from:actualStart,to:today,label:'实际开始至今'}
-      : {kind:'opened',from:actualStart,label:'实际开始'})
+  // 进行中任务没有实际结束日。已有计划时将开工日期放在状态旁，没排期时只标开工点。
+  if (status==='IN_PROGRESS' && actualStart && !marks.length) {
+    marks.push({kind:'opened',from:actualStart,label:'实际开始'})
   }
   if (status==='DONE') {
     if (actualStart && actualEnd) marks.push({kind:'actual',from:actualStart,to:actualEnd,label:'实际工期'})
@@ -45,50 +34,60 @@ function marksFor(item:GanttItem, today:string):Mark[] {
   return marks
 }
 
-function duration(mark?:Mark) {
-  return mark?.to ? daysBetween(mark.from,mark.to)+1 : 0
+function extent(marks:Mark[]) {
+  let first='',last=''
+  for (const {from,to} of marks) {
+    if (!first || from<first) first=from
+    if ((to || from)>last) last=to || from
+  }
+  return {first,last}
 }
 
 export function ganttData(items:GanttItem[],today:string) {
-  let first='',last=''
   const rows=items.map(item=>{
-    const marks=marksFor(item,today)
-    for (const {from,to} of marks) {
-      if (!first || from<first) first=from
-      if ((to || from)>last) last=to || from
-    }
-    const {planEnd,postponedFrom,actualEnd,status}=item.node || {}
+    const marks=marksFor(item)
+    const {planEnd,postponedFrom,actualStart,actualEnd,status}=item.node || {}
+    const late=!!item.node && hasWorkItemRisk(item.node,'overdue')
+    const overdueDays=late && planEnd && today>planEnd ? daysBetween(planEnd,today) : 0
+    const postponedDays=item.part!=='done' && planEnd && postponedFrom && postponedFrom<planEnd
+      ? daysBetween(postponedFrom,planEnd) : 0
     const lateDelivery=actualEnd && status==='DONE' && planEnd && actualEnd>planEnd
       ? '晚交 '+daysBetween(planEnd,actualEnd)+' 天' : ''
-    const split=marks.some(mark=>mark.kind==='plan' || mark.kind==='start' || mark.kind==='deadline')
-      && marks.some(mark=>mark.kind==='running' || mark.kind==='opened' || mark.kind==='actual' || mark.kind==='delivery')
-    const overdueDays=duration(marks.find(mark=>mark.kind==='overdue'))
-    const postponedDays=duration(marks.find(mark=>mark.kind==='postponed'))
-    const descriptions=marks.map(mark=>{
-      const range=mark.from+(mark.to && mark.to!==mark.from?' 至 '+mark.to:'')
-      if (mark.kind==='postponed') return '截止日从 '+postponedFrom+' 推迟至 '+mark.to
-      if (mark.kind==='overdue') return '逾期未交 '+overdueDays+' 天，'+range
-      return mark.label+' '+range
-    })
+    const descriptions=marks.map(mark=>
+      mark.label+' '+mark.from+(mark.to && mark.to!==mark.from?' 至 '+mark.to:''))
+    if (status==='IN_PROGRESS' && actualStart && marks[0]?.kind!=='opened') descriptions.push('实际开始 '+actualStart)
+    if (postponedDays) descriptions.push('截止日从 '+postponedFrom+' 推迟至 '+planEnd)
+    if (late) descriptions.push('逾期未交'+(overdueDays?' '+overdueDays+' 天':''))
     if (lateDelivery) descriptions.push(lateDelivery)
     return {
-      ...item, marks, split, lateDelivery, overdueDays, postponedDays,
+      ...item, marks, late, lateDelivery, overdueDays, postponedDays,
       key:item.node?'n'+item.node.id:'g'+item.goal.id,
       name:item.node?.planNode?.name || item.node?.name || item.goal?.name,
-      late:item.node && hasWorkItemRisk(item.node,'overdue'),
       description:descriptions.join('，')
     }
   })
-  const dated=rows.filter(row=>row.marks.length)
   const open=rows.filter(row=>row.part!=='done' && row.part!=='past')
-  const history=dated.filter(row=>row.part==='done' || row.part==='past')
-  const firstMark=(row:typeof rows[number])=>row.marks[0]?.from
-  history.sort((a,b)=>compareOptionalDates(firstMark(a),firstMark(b)))
-  // 第一次放大优先看下一件事。只有历史排期时，缩放到记录密集的日期。
-  const next=open.find(row=>row.part==='upcoming')
-  const dates=dated.map(row=>row.marks[0].from).sort()
+  const history=rows.filter(row=>row.marks.length && (row.part==='done' || row.part==='past'))
+    .sort((a,b)=>compareOptionalDates(a.marks[0].from,b.marks[0].from))
+  const all=[...open,...history]
+  const full=extent(all.flatMap(row=>row.marks))
+  const upcoming=open.filter(row=>row.part==='upcoming')
+  const next=upcoming[0]
   const focus=next?.node ? (next.startsNext?next.node.planStart:next.node.planEnd) : next?.goal?.targetDate
-  return {open,history,first,last,focus:focus || dates[Math.floor(dates.length/2)]}
+
+  // 首屏跟着下一次开工、截止或阶段目标走。没有后续安排时回看未完成项的原计划。
+  const active=(next?upcoming:open).flatMap(row=>row.marks)
+  const plans=active.filter(mark=>mark.kind!=='opened')
+  const range=today && open.length ? extent(plans.length?plans:active) : {...full}
+  if (today && focus) {
+    // 最多两周，始终覆盖下一件事。跨过今天的任务保留最近两天作对照。
+    if (daysBetween(range.first,today)>2) range.first=addDays(today,-2)
+    if (range.first>today && daysBetween(today,range.first)<7) range.first=today
+    if (daysBetween(range.first,focus)>=14) range.first=addDays(focus,-13)
+    if (daysBetween(range.first,range.last)>=14) range.last=addDays(range.first,13)
+  }
+  const originalPlan=!next && open.some(row=>row.part==='late')
+  return {all,full,range,focus:focus || range.first,originalPlan}
 }
 
 // 全程按实际日数等距绘制，两端留出标记空间。对单日计划至少展示一周。
@@ -149,9 +148,10 @@ export function ganttScale(first:string,last:string,today:string,width:number) {
   }
   function markStyle(mark:Mark) {
     const instant=!mark.to
-    const actual=mark.kind==='running' || mark.kind==='actual'
-    const left=position(mark.from,instant || actual?0.5:0)
-    return {left:left+'%',width:mark.to?(position(mark.to,actual || mark.kind==='overdue'?0.5:1)-left)+'%':undefined}
+    const actual=mark.kind==='actual'
+    const left=Math.max(0,position(mark.from,instant || actual?0.5:0))
+    const right=mark.to ? Math.min(100,position(mark.to,actual?0.5:1)) : left
+    return {left:left+'%',width:mark.to?(right-left)+'%':undefined}
   }
   // 用重复背景绘制纵线和周末底色，使每个任务的元素数量与排期跨度无关。
   const grid={
@@ -160,5 +160,5 @@ export function ganttScale(first:string,last:string,today:string,width:number) {
     '--week':7*dayWidth+'px',
     '--monday':-weekdayIndex*dayWidth+'px'
   }
-  return {start,count,ticks,todayX,todayTick,daily,markStyle,position,grid}
+  return {start,end,count,ticks,todayX,todayTick,daily,markStyle,position,grid}
 }
